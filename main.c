@@ -1,0 +1,614 @@
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <clib/alib_protos.h>
+#include <libraries/gadtools.h>
+#include <libraries/iffparse.h>
+#include <libraries/mui.h>
+#include <libraries/asl.h>
+#include <intuition/classusr.h>
+#include <proto/exec.h>
+#include <proto/intuition.h>
+#include <proto/muimaster.h>
+#include <proto/asl.h>
+#include <proto/graphics.h>
+#include <graphics/view.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <ctype.h>
+
+#include <mui/TextEditor_mcc.h>
+
+#ifndef IPTR
+typedef ULONG IPTR;
+#define IPTR_DEFINED 1
+#endif
+
+struct Library *MUIMasterBase = NULL;
+struct MUIMasterIFace *IMUIMaster = NULL;
+struct IntuitionBase *IntuitionBase = NULL;
+struct IntuitionIFace *IIntuition = NULL;
+struct Library *AslBase = NULL;
+struct AslIFace *IAsl = NULL;
+struct Library *GraphicsBase = NULL;
+struct GraphicsIFace *IGraphics = NULL;
+
+/* Menu IDs for MUIA_Application_MenuAction */
+enum
+{
+    MEN_PROJECT = 1,
+    MEN_OPEN,
+    MEN_SAVE,
+    MEN_QUIT,
+    MEN_EDIT,
+    MEN_COPY,
+    MEN_PASTE,
+    MEN_UNDO,
+    MEN_RECOLOR
+};
+
+static struct NewMenu menuBar[] =
+{
+    { NM_TITLE, (STRPTR)"Project", 0, 0, 0, (APTR)MEN_PROJECT },
+    { NM_ITEM,  (STRPTR)"Open...", (STRPTR)"O", 0, 0, (APTR)MEN_OPEN },
+    { NM_ITEM,  (STRPTR)"Save...", (STRPTR)"S", 0, 0, (APTR)MEN_SAVE },
+    { NM_ITEM,  (STRPTR)"Quit",    (STRPTR)"Q", 0, 0, (APTR)MEN_QUIT },
+    { NM_TITLE, (STRPTR)"Edit",    0, 0, 0, (APTR)MEN_EDIT },
+    { NM_ITEM,  (STRPTR)"Copy",    (STRPTR)"C", 0, 0, (APTR)MEN_COPY },
+    { NM_ITEM,  (STRPTR)"Paste",   (STRPTR)"V", 0, 0, (APTR)MEN_PASTE },
+    { NM_ITEM,  (STRPTR)"Undo",    (STRPTR)"Z", 0, 0, (APTR)MEN_UNDO },
+    { NM_ITEM,  (STRPTR)"Recolor", (STRPTR)"R", 0, 0, (APTR)MEN_RECOLOR },
+    { NM_END,   NULL,               0, 0, 0, 0 }
+};
+
+struct _FRPartial {
+    APTR  rf_Reserved1;
+    char *rf_File;
+    char *rf_Dir;
+};
+
+static APTR app = NULL;
+static APTR window = NULL;
+static APTR editor = NULL;
+static APTR status_text = NULL;
+
+static char status_buf[256];
+static char current_path[1024];
+
+enum
+{
+    COLOR_NORMAL = 0,
+    COLOR_KEYWORD,
+    COLOR_STRING,
+    COLOR_COMMENT,
+    COLOR_NUMBER,
+    COLOR_TYPE,
+    COLOR_UNUSED1,
+    COLOR_UNUSED2,
+    COLOR_COUNT
+};
+
+static LONG color_map[COLOR_COUNT];
+static BOOL colors_ready = FALSE;
+static struct ColorMap *colors_cm = NULL;
+
+static const char *c_keywords[] = {
+    "auto","break","case","char","const","continue","default","do","double",
+    "else","enum","extern","float","for","goto","if","inline","int","long",
+    "register","restrict","return","short","signed","sizeof","static","struct",
+    "switch","typedef","union","unsigned","void","volatile","while",
+    "_Bool","_Complex","_Imaginary",
+    NULL
+};
+
+static const char *c_types[] = {
+    "uint8","uint16","uint32","uint64","int8","int16","int32","int64",
+    "ULONG","LONG","UWORD","WORD","UBYTE","BYTE","APTR","STRPTR","BOOL",
+    "size_t","ssize_t",
+    NULL
+};
+
+static void update_status(const char *msg)
+{
+    if (!msg) msg = "";
+    strncpy(status_buf, msg, sizeof(status_buf) - 1);
+    status_buf[sizeof(status_buf) - 1] = '\0';
+    if (status_text)
+        set(status_text, MUIA_Text_Contents, status_buf);
+}
+
+static BOOL open_libraries(void)
+{
+    MUIMasterBase = OpenLibrary("muimaster.library", 20);
+    if (!MUIMasterBase)
+        return FALSE;
+    IMUIMaster = (struct MUIMasterIFace *)GetInterface(MUIMasterBase, "main", 1, NULL);
+    if (!IMUIMaster)
+        return FALSE;
+
+    IntuitionBase = (struct IntuitionBase *)OpenLibrary("intuition.library", 50);
+    if (!IntuitionBase)
+        return FALSE;
+    IIntuition = (struct IntuitionIFace *)GetInterface((struct Library *)IntuitionBase, "main", 1, NULL);
+    if (!IIntuition)
+        return FALSE;
+
+    AslBase = OpenLibrary("asl.library", 50);
+    if (!AslBase)
+        return FALSE;
+    IAsl = (struct AslIFace *)GetInterface(AslBase, "main", 1, NULL);
+    if (!IAsl)
+        return FALSE;
+
+    return TRUE;
+}
+
+static void close_libraries(void)
+{
+    if (colors_ready && colors_cm)
+    {
+        size_t i;
+        for (i = 0; i < COLOR_COUNT; i++)
+        {
+            if (color_map[i] >= 0)
+                ReleasePen(colors_cm, color_map[i]);
+        }
+        colors_ready = FALSE;
+        colors_cm = NULL;
+    }
+    if (IGraphics) { DropInterface((struct Interface *)IGraphics); IGraphics = NULL; }
+    if (GraphicsBase) { CloseLibrary(GraphicsBase); GraphicsBase = NULL; }
+    if (IAsl) { DropInterface((struct Interface *)IAsl); IAsl = NULL; }
+    if (AslBase) { CloseLibrary(AslBase); AslBase = NULL; }
+    if (IIntuition) { DropInterface((struct Interface *)IIntuition); IIntuition = NULL; }
+    if (IntuitionBase) { CloseLibrary((struct Library *)IntuitionBase); IntuitionBase = NULL; }
+    if (IMUIMaster) { DropInterface((struct Interface *)IMUIMaster); IMUIMaster = NULL; }
+    if (MUIMasterBase) { CloseLibrary(MUIMasterBase); MUIMasterBase = NULL; }
+}
+
+static BOOL init_color_map(void)
+{
+    struct Window *win = NULL;
+    if (colors_ready)
+        return TRUE;
+
+    GraphicsBase = OpenLibrary("graphics.library", 50);
+    if (!GraphicsBase)
+        return FALSE;
+    IGraphics = (struct GraphicsIFace *)GetInterface(GraphicsBase, "main", 1, NULL);
+    if (!IGraphics)
+        return FALSE;
+
+    get(window, MUIA_Window_Window, &win);
+    if (!win || !win->WScreen)
+        return FALSE;
+
+    colors_cm = win->WScreen->ViewPort.ColorMap;
+    if (!colors_cm)
+        return FALSE;
+
+    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0x00<<24, 0x00<<24, 0x00<<24, NULL);
+    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x00<<24, 0x40<<24, 0xe0<<24, NULL);
+    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0x00<<24, 0x90<<24, 0x30<<24, NULL);
+    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x60<<24, 0x60<<24, 0x60<<24, NULL);
+    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0x90<<24, 0x40<<24, 0x10<<24, NULL);
+    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x80<<24, 0x00<<24, 0x80<<24, NULL);
+    color_map[COLOR_UNUSED1] = ObtainBestPenA(colors_cm, 0x00<<24, 0x80<<24, 0x80<<24, NULL);
+    color_map[COLOR_UNUSED2] = ObtainBestPenA(colors_cm, 0x80<<24, 0x80<<24, 0x00<<24, NULL);
+
+    set(editor, MUIA_TextEditor_ColorMap, color_map);
+    colors_ready = TRUE;
+    return TRUE;
+}
+
+static BOOL is_keyword(const char *tok, size_t len, const char *const *list)
+{
+    size_t i;
+    for (i = 0; list[i]; i++)
+    {
+        if (strlen(list[i]) == len && strncmp(list[i], tok, len) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void set_color_block(ULONG x1, ULONG y1, ULONG x2, ULONG y2, ULONG color)
+{
+    if (x2 < x1 && y2 == y1)
+        return;
+    DoMethod(editor, MUIM_TextEditor_SetBlock,
+        x1, y1, x2, y2,
+        MUIF_TextEditor_SetBlock_Color, color);
+}
+
+static void apply_syntax_colors(void)
+{
+    STRPTR text = (STRPTR)DoMethod(editor, MUIM_TextEditor_ExportText);
+    if (!text)
+        return;
+
+    if (!colors_ready && !init_color_map())
+    {
+        FreeVec(text);
+        return;
+    }
+
+    DoMethod(editor, MUIM_TextEditor_SetBlock,
+        MUIV_TextEditor_SetBlock_Min, MUIV_TextEditor_SetBlock_Min,
+        MUIV_TextEditor_SetBlock_Max, MUIV_TextEditor_SetBlock_Max,
+        MUIF_TextEditor_SetBlock_Color, COLOR_NORMAL);
+
+    BOOL in_block_comment = FALSE;
+    ULONG y = 0;
+    const char *p = text;
+
+    while (*p)
+    {
+        const char *line = p;
+        size_t line_len = 0;
+        while (line[line_len] && line[line_len] != '\n')
+            line_len++;
+
+        size_t x = 0;
+        while (x < line_len)
+        {
+            if (in_block_comment)
+            {
+                size_t start = x;
+                while (x < line_len)
+                {
+                    if (x + 1 < line_len && line[x] == '*' && line[x + 1] == '/')
+                    {
+                        x += 2;
+                        in_block_comment = FALSE;
+                        break;
+                    }
+                    x++;
+                }
+                if (x > start)
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_COMMENT);
+                continue;
+            }
+
+            if (x + 1 < line_len && line[x] == '/' && line[x + 1] == '/')
+            {
+                set_color_block((ULONG)x, y, (ULONG)(line_len - 1), y, COLOR_COMMENT);
+                break;
+            }
+
+            if (x + 1 < line_len && line[x] == '/' && line[x + 1] == '*')
+            {
+                size_t start = x;
+                x += 2;
+                in_block_comment = TRUE;
+                while (x < line_len)
+                {
+                    if (x + 1 < line_len && line[x] == '*' && line[x + 1] == '/')
+                    {
+                        x += 2;
+                        in_block_comment = FALSE;
+                        break;
+                    }
+                    x++;
+                }
+                if (x > start)
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_COMMENT);
+                continue;
+            }
+
+            if (line[x] == '"' || line[x] == '\'')
+            {
+                char quote = line[x];
+                size_t start = x;
+                x++;
+                while (x < line_len)
+                {
+                    if (line[x] == '\\' && x + 1 < line_len)
+                    {
+                        x += 2;
+                        continue;
+                    }
+                    if (line[x] == quote)
+                    {
+                        x++;
+                        break;
+                    }
+                    x++;
+                }
+                if (x > start)
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_STRING);
+                continue;
+            }
+
+            if (isalpha((unsigned char)line[x]) || line[x] == '_')
+            {
+                size_t start = x;
+                x++;
+                while (x < line_len && (isalnum((unsigned char)line[x]) || line[x] == '_'))
+                    x++;
+                size_t len = x - start;
+                if (is_keyword(line + start, len, c_keywords))
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_KEYWORD);
+                else if (is_keyword(line + start, len, c_types))
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_TYPE);
+                continue;
+            }
+
+            if (isdigit((unsigned char)line[x]))
+            {
+                size_t start = x;
+                x++;
+                while (x < line_len && (isalnum((unsigned char)line[x]) || line[x] == 'x' || line[x] == 'X'))
+                    x++;
+                if (x > start)
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_NUMBER);
+                continue;
+            }
+
+            x++;
+        }
+
+        p += line_len;
+        if (*p == '\n')
+        {
+            p++;
+            y++;
+        }
+    }
+
+    FreeVec(text);
+}
+
+static BOOL pick_file(const char *title, BOOL saveMode, char *buf, size_t buflen)
+{
+    struct Window *win = NULL;
+    if (!window || !IAsl || !buf || buflen == 0)
+        return FALSE;
+
+    get(window, MUIA_Window_Window, &win);
+
+    struct FileRequester *fr = AllocAslRequestTags(ASL_FileRequest,
+        ASLFR_Window, (ULONG)win,
+        ASLFR_TitleText, (ULONG)title,
+        ASLFR_DoSaveMode, (ULONG)saveMode,
+        ASLFR_SleepWindow, TRUE,
+        ASLFR_RejectIcons, TRUE,
+        ASLFR_InitialDrawer, (ULONG)"PROGDIR:",
+        TAG_DONE);
+
+    if (!fr)
+        return FALSE;
+
+    BOOL ok = FALSE;
+    if (AslRequest(fr, NULL))
+    {
+        struct _FRPartial *partial = (struct _FRPartial *)fr;
+        if (partial->rf_File && partial->rf_Dir)
+        {
+            strncpy(buf, partial->rf_Dir, buflen - 1);
+            buf[buflen - 1] = '\0';
+            size_t len = strlen(buf);
+            if (len > 0 && buf[len - 1] != '/' && buf[len - 1] != ':')
+            {
+                if (len < buflen - 1)
+                {
+                    buf[len] = '/';
+                    buf[len + 1] = '\0';
+                    len++;
+                }
+            }
+            size_t remain = (buflen > len) ? (buflen - len - 1) : 0;
+            if (remain > 0)
+                strncat(buf, partial->rf_File, remain);
+            ok = TRUE;
+        }
+    }
+
+    FreeAslRequest(fr);
+    return ok;
+}
+
+static BOOL load_file(const char *path)
+{
+    if (!path || !path[0])
+        return FALSE;
+
+    FILE *fp = fopen(path, "rb");
+    if (!fp)
+        return FALSE;
+
+    if (fseek(fp, 0, SEEK_END) != 0)
+    {
+        fclose(fp);
+        return FALSE;
+    }
+
+    long size = ftell(fp);
+    if (size < 0)
+    {
+        fclose(fp);
+        return FALSE;
+    }
+
+    if (fseek(fp, 0, SEEK_SET) != 0)
+    {
+        fclose(fp);
+        return FALSE;
+    }
+
+    STRPTR buf = (STRPTR)AllocVecTags((ULONG)size + 1, AVT_ClearWithValue, 0, TAG_DONE);
+    if (!buf)
+    {
+        fclose(fp);
+        return FALSE;
+    }
+
+    size_t read = fread(buf, 1, (size_t)size, fp);
+    fclose(fp);
+    buf[read] = '\0';
+
+    set(editor, MUIA_TextEditor_Contents, (IPTR)buf);
+    set(editor, MUIA_TextEditor_ImportHook, MUIV_TextEditor_ImportHook_Plain);
+    strncpy(current_path, path, sizeof(current_path) - 1);
+    current_path[sizeof(current_path) - 1] = '\0';
+
+    FreeVec(buf);
+    return TRUE;
+}
+
+static BOOL save_file(const char *path)
+{
+    if (!path || !path[0])
+        return FALSE;
+
+    STRPTR text = (STRPTR)DoMethod(editor, MUIM_TextEditor_ExportText);
+    if (!text)
+        return FALSE;
+
+    FILE *fp = fopen(path, "wb");
+    if (!fp)
+    {
+        FreeVec(text);
+        return FALSE;
+    }
+
+    size_t len = strlen(text);
+    size_t written = fwrite(text, 1, len, fp);
+    fclose(fp);
+    FreeVec(text);
+
+    if (written != len)
+        return FALSE;
+
+    strncpy(current_path, path, sizeof(current_path) - 1);
+    current_path[sizeof(current_path) - 1] = '\0';
+    return TRUE;
+}
+
+int main(void)
+{
+    if (!IExec)
+        return 0;
+
+    if (!open_libraries())
+    {
+        close_libraries();
+        return 0;
+    }
+
+    current_path[0] = '\0';
+
+    app = ApplicationObject,
+        MUIA_Application_Title, (IPTR)"AmiWriterMUI",
+        MUIA_Application_Version, (IPTR)"$VER: AmiWriterMUI 0.0.1",
+        MUIA_Application_Base, (IPTR)"AMIWRITER",
+        MUIA_Application_Menustrip, (IPTR)MUI_MakeObject(MUIO_MenustripNM, menuBar, MUIO_MenustripNM_CommandKeyCheck),
+        SubWindow, window = WindowObject,
+            MUIA_Window_Title, (IPTR)"AmiWriterMUI",
+            MUIA_Window_ID, MAKE_ID('A','W','M','U'),
+            WindowContents, VGroup,
+                Child, editor = TextEditorObject,
+                    MUIA_TextEditor_FixedFont, TRUE,
+                    MUIA_TextEditor_WrapMode,  TRUE,
+                End,
+                Child, status_text = TextObject,
+                    MUIA_Text_Contents, (IPTR)"Ready.",
+                End,
+            End,
+        End,
+    End;
+
+    if (!app)
+    {
+        close_libraries();
+        return 0;
+    }
+
+    DoMethod(window, MUIM_Notify, MUIA_Window_CloseRequest, TRUE,
+        app, 2, MUIM_Application_ReturnID, MUIV_Application_ReturnID_Quit);
+
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_OPEN,
+        app, 2, MUIM_Application_ReturnID, MEN_OPEN);
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_SAVE,
+        app, 2, MUIM_Application_ReturnID, MEN_SAVE);
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_QUIT,
+        app, 2, MUIM_Application_ReturnID, MUIV_Application_ReturnID_Quit);
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_COPY,
+        editor, 2, MUIM_TextEditor_ARexxCmd, (IPTR)"Copy");
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_PASTE,
+        editor, 2, MUIM_TextEditor_ARexxCmd, (IPTR)"Paste");
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_UNDO,
+        editor, 2, MUIM_TextEditor_ARexxCmd, (IPTR)"Undo");
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_RECOLOR,
+        app, 2, MUIM_Application_ReturnID, MEN_RECOLOR);
+
+    set(window, MUIA_Window_Open, TRUE);
+
+    update_status("Ready.");
+
+    ULONG sigs = 0;
+    LONG last_id = 0;
+    LONG id;
+    while ((id = (LONG)DoMethod(app, MUIM_Application_NewInput, &sigs)) != MUIV_Application_ReturnID_Quit)
+    {
+        if ((id == MEN_OPEN || id == MEN_SAVE) && id == last_id && sigs == 0)
+        {
+            last_id = 0;
+            continue;
+        }
+        last_id = id;
+
+        if (id == MEN_OPEN)
+        {
+            char path[1024];
+            if (pick_file("Open file", FALSE, path, sizeof(path)))
+            {
+                if (load_file(path))
+                {
+                    apply_syntax_colors();
+                    update_status("Loaded file");
+                }
+                else
+                    update_status("Failed to load file");
+            }
+            else
+            {
+                update_status("Open cancelled");
+            }
+        }
+        else if (id == MEN_SAVE)
+        {
+            char path[1024];
+            if (pick_file("Save file", TRUE, path, sizeof(path)))
+            {
+                if (save_file(path))
+                    update_status("Saved file");
+                else
+                    update_status("Failed to save file");
+            }
+            else
+            {
+                update_status("Save cancelled");
+            }
+        }
+        else if (id == MEN_RECOLOR)
+        {
+            apply_syntax_colors();
+            update_status("Recolored");
+        }
+
+        if (sigs)
+        {
+            sigs = Wait(sigs | SIGBREAKF_CTRL_C);
+            if (sigs & SIGBREAKF_CTRL_C)
+                break;
+        }
+    }
+
+    set(window, MUIA_Window_Open, FALSE);
+    DoMethod(app, OM_DISPOSE);
+
+    close_libraries();
+    return 0;
+}
