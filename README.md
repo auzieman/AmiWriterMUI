@@ -5,6 +5,8 @@ TextEditor.mcc. It supports open/save, copy/paste/undo, and a first-pass C
 syntax colorizer. This repo is intentionally small and approachable so you can
 use it as a template or tutorial for your own MUI apps.
 
+![Current screenshot](screenshot.png)
+
 ## Requirements (target)
 - AmigaOS 4.1
 - MUI (muimaster.library)

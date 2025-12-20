@@ -254,7 +254,7 @@ static BOOL is_keyword(const char *tok, size_t len, const char *const *list)
 
 static void set_color_block(ULONG x1, ULONG y1, ULONG x2, ULONG y2, ULONG color)
 {
-    if (x2 < x1 && y2 == y1)
+    if (y2 == y1 && x2 <= x1)
         return;
     DoMethod(editor, MUIM_TextEditor_SetBlock,
         x1, y1, x2, y2,
@@ -294,7 +294,7 @@ static void apply_syntax_colors(void)
             x++;
         if (x < line_len && line[x] == '#')
         {
-            set_color_block(0, y, (ULONG)(line_len - 1), y, COLOR_PREPROC);
+            set_color_block(0, y, (ULONG)line_len, y, COLOR_PREPROC);
             p += line_len;
             if (*p == '\n')
             {
@@ -320,13 +320,13 @@ static void apply_syntax_colors(void)
                     x++;
                 }
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_COMMENT);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_COMMENT);
                 continue;
             }
 
             if (x + 1 < line_len && line[x] == '/' && line[x + 1] == '/')
             {
-                set_color_block((ULONG)x, y, (ULONG)(line_len - 1), y, COLOR_COMMENT);
+                set_color_block((ULONG)x, y, (ULONG)line_len, y, COLOR_COMMENT);
                 break;
             }
 
@@ -346,7 +346,7 @@ static void apply_syntax_colors(void)
                     x++;
                 }
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_COMMENT);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_COMMENT);
                 continue;
             }
 
@@ -370,7 +370,7 @@ static void apply_syntax_colors(void)
                     x++;
                 }
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_STRING);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_STRING);
                 continue;
             }
 
@@ -382,15 +382,15 @@ static void apply_syntax_colors(void)
                     x++;
                 size_t len = x - start;
                 if (is_keyword(line + start, len, c_keywords))
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_KEYWORD);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_KEYWORD);
                 else if (is_keyword(line + start, len, c_types))
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_TYPE);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_TYPE);
                 else if (is_keyword(line + start, len, c_constants))
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_CONSTANT);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_CONSTANT);
                 else if (is_type_like(line + start, len))
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_TYPE);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_TYPE);
                 else
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_IDENT);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_IDENT);
                 continue;
             }
 
@@ -401,10 +401,12 @@ static void apply_syntax_colors(void)
                 while (x < line_len && (isalnum((unsigned char)line[x]) || line[x] == 'x' || line[x] == 'X'))
                     x++;
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_NUMBER);
+                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_NUMBER);
                 continue;
             }
 
+            if (line[x] != ' ' && line[x] != '\t')
+                set_color_block((ULONG)x, y, (ULONG)(x + 1), y, COLOR_IDENT);
             x++;
         }
 
