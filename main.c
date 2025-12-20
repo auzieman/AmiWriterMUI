@@ -10,9 +10,12 @@
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/muimaster.h>
+#include <proto/dos.h>
 #include <proto/asl.h>
 #include <proto/graphics.h>
 #include <graphics/view.h>
+#include <utility/hooks.h>
+#include <workbench/workbench.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -38,8 +41,10 @@ struct GraphicsIFace *IGraphics = NULL;
 enum
 {
     MEN_PROJECT = 1,
+    MEN_NEW_TAB,
     MEN_OPEN,
     MEN_SAVE,
+    MEN_CLOSE_TAB,
     MEN_QUIT,
     MEN_EDIT,
     MEN_COPY,
@@ -51,8 +56,10 @@ enum
 static struct NewMenu menuBar[] =
 {
     { NM_TITLE, (STRPTR)"Project", 0, 0, 0, (APTR)MEN_PROJECT },
+    { NM_ITEM,  (STRPTR)"New Tab", (STRPTR)"N", 0, 0, (APTR)MEN_NEW_TAB },
     { NM_ITEM,  (STRPTR)"Open...", (STRPTR)"O", 0, 0, (APTR)MEN_OPEN },
     { NM_ITEM,  (STRPTR)"Save...", (STRPTR)"S", 0, 0, (APTR)MEN_SAVE },
+    { NM_ITEM,  (STRPTR)"Close Tab", (STRPTR)"W", 0, 0, (APTR)MEN_CLOSE_TAB },
     { NM_ITEM,  (STRPTR)"Quit",    (STRPTR)"Q", 0, 0, (APTR)MEN_QUIT },
     { NM_TITLE, (STRPTR)"Edit",    0, 0, 0, (APTR)MEN_EDIT },
     { NM_ITEM,  (STRPTR)"Copy",    (STRPTR)"C", 0, 0, (APTR)MEN_COPY },
@@ -70,11 +77,23 @@ struct _FRPartial {
 
 static APTR app = NULL;
 static APTR window = NULL;
-static APTR editor = NULL;
+static APTR register_group = NULL;
 static APTR status_text = NULL;
 
 static char status_buf[256];
-static char current_path[1024];
+
+#define MAX_TABS 16
+
+struct Tab
+{
+    APTR editor;
+    char path[1024];
+    char title[64];
+};
+
+static struct Tab tabs[MAX_TABS];
+static STRPTR tab_titles[MAX_TABS + 1];
+static LONG tab_count = 0;
 
 enum
 {
@@ -154,6 +173,66 @@ static void update_status(const char *msg)
         set(status_text, MUIA_Text_Contents, status_buf);
 }
 
+static const char *basename_from_path(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    const char *colon = strrchr(path, ':');
+    const char *p = slash;
+    if (colon && (!p || colon > p))
+        p = colon;
+    return p ? p + 1 : path;
+}
+
+static void update_tab_title(LONG idx)
+{
+    if (idx < 0 || idx >= tab_count)
+        return;
+    if (tabs[idx].path[0] == '\0')
+        snprintf(tabs[idx].title, sizeof(tabs[idx].title), "Untitled");
+    else
+        snprintf(tabs[idx].title, sizeof(tabs[idx].title), "%s", basename_from_path(tabs[idx].path));
+}
+
+static void refresh_titles(void)
+{
+    LONG i;
+    for (i = 0; i < tab_count; i++)
+        tab_titles[i] = tabs[i].title;
+    tab_titles[tab_count] = NULL;
+    if (register_group)
+        set(register_group, MUIA_Register_Titles, tab_titles);
+}
+
+static LONG get_active_tab_index(void)
+{
+    LONG idx = 0;
+    if (register_group)
+        get(register_group, MUIA_Group_ActivePage, &idx);
+    if (idx < 0 || idx >= tab_count)
+        idx = 0;
+    return idx;
+}
+
+static struct Tab *get_active_tab(void)
+{
+    return (tab_count > 0) ? &tabs[get_active_tab_index()] : NULL;
+}
+
+static APTR get_active_editor(void)
+{
+    struct Tab *tab = get_active_tab();
+    return tab ? tab->editor : NULL;
+}
+
+static APTR create_editor(void)
+{
+    return TextEditorObject,
+        MUIA_TextEditor_FixedFont, TRUE,
+        MUIA_TextEditor_WrapMode,  TRUE,
+        MUIA_Background, (IPTR)"2:r2b3a33",
+    End;
+}
+
 static BOOL open_libraries(void)
 {
     MUIMasterBase = OpenLibrary("muimaster.library", 20);
@@ -177,6 +256,13 @@ static BOOL open_libraries(void)
     if (!IAsl)
         return FALSE;
 
+    DOSBase = (struct DosLibrary *)OpenLibrary("dos.library", 50);
+    if (!DOSBase)
+        return FALSE;
+    IDOS = (struct DOSIFace *)GetInterface((struct Library *)DOSBase, "main", 1, NULL);
+    if (!IDOS)
+        return FALSE;
+
     return TRUE;
 }
 
@@ -195,6 +281,8 @@ static void close_libraries(void)
     }
     if (IGraphics) { DropInterface((struct Interface *)IGraphics); IGraphics = NULL; }
     if (GraphicsBase) { CloseLibrary(GraphicsBase); GraphicsBase = NULL; }
+    if (IDOS) { DropInterface((struct Interface *)IDOS); IDOS = NULL; }
+    if (DOSBase) { CloseLibrary((struct Library *)DOSBase); DOSBase = NULL; }
     if (IAsl) { DropInterface((struct Interface *)IAsl); IAsl = NULL; }
     if (AslBase) { CloseLibrary(AslBase); AslBase = NULL; }
     if (IIntuition) { DropInterface((struct Interface *)IIntuition); IIntuition = NULL; }
@@ -235,10 +323,18 @@ static BOOL init_color_map(void)
     color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, rgb_r(0xD8B7FF), rgb_g(0xD8B7FF), rgb_b(0xD8B7FF), NULL);
     color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, rgb_r(0xFFD6A6), rgb_g(0xFFD6A6), rgb_b(0xFFD6A6), NULL);
 
-    set(editor, MUIA_TextEditor_ColorMap, color_map);
-    set(editor, MUIA_TextEditor_Pen, COLOR_NORMAL);
     colors_ready = TRUE;
     return TRUE;
+}
+
+static void apply_color_map(APTR editor_obj)
+{
+    if (!editor_obj)
+        return;
+    if (!colors_ready && !init_color_map())
+        return;
+    set(editor_obj, MUIA_TextEditor_ColorMap, color_map);
+    set(editor_obj, MUIA_TextEditor_Pen, COLOR_NORMAL);
 }
 
 static BOOL is_keyword(const char *tok, size_t len, const char *const *list)
@@ -252,28 +348,24 @@ static BOOL is_keyword(const char *tok, size_t len, const char *const *list)
     return FALSE;
 }
 
-static void set_color_block(ULONG x1, ULONG y1, ULONG x2, ULONG y2, ULONG color)
+static void set_color_block(APTR editor_obj, ULONG x1, ULONG y1, ULONG x2, ULONG y2, ULONG color)
 {
     if (y2 == y1 && x2 <= x1)
         return;
-    DoMethod(editor, MUIM_TextEditor_SetBlock,
+    DoMethod(editor_obj, MUIM_TextEditor_SetBlock,
         x1, y1, x2, y2,
         MUIF_TextEditor_SetBlock_Color, color);
 }
 
-static void apply_syntax_colors(void)
+static void apply_syntax_colors(APTR editor_obj)
 {
-    STRPTR text = (STRPTR)DoMethod(editor, MUIM_TextEditor_ExportText);
+    STRPTR text = (STRPTR)DoMethod(editor_obj, MUIM_TextEditor_ExportText);
     if (!text)
         return;
 
-    if (!colors_ready && !init_color_map())
-    {
-        FreeVec(text);
-        return;
-    }
+    apply_color_map(editor_obj);
 
-    DoMethod(editor, MUIM_TextEditor_SetBlock,
+    DoMethod(editor_obj, MUIM_TextEditor_SetBlock,
         0, 0,
         MUIV_TextEditor_SetBlock_Max, MUIV_TextEditor_SetBlock_Max,
         MUIF_TextEditor_SetBlock_Color, COLOR_NORMAL);
@@ -294,7 +386,7 @@ static void apply_syntax_colors(void)
             x++;
         if (x < line_len && line[x] == '#')
         {
-            set_color_block(0, y, (ULONG)line_len, y, COLOR_PREPROC);
+            set_color_block(editor_obj, 0, y, (ULONG)line_len, y, COLOR_PREPROC);
             p += line_len;
             if (*p == '\n')
             {
@@ -320,13 +412,13 @@ static void apply_syntax_colors(void)
                     x++;
                 }
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_COMMENT);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_COMMENT);
                 continue;
             }
 
             if (x + 1 < line_len && line[x] == '/' && line[x + 1] == '/')
             {
-                set_color_block((ULONG)x, y, (ULONG)line_len, y, COLOR_COMMENT);
+                set_color_block(editor_obj, (ULONG)x, y, (ULONG)line_len, y, COLOR_COMMENT);
                 break;
             }
 
@@ -346,7 +438,7 @@ static void apply_syntax_colors(void)
                     x++;
                 }
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_COMMENT);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_COMMENT);
                 continue;
             }
 
@@ -370,7 +462,7 @@ static void apply_syntax_colors(void)
                     x++;
                 }
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_STRING);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_STRING);
                 continue;
             }
 
@@ -382,15 +474,15 @@ static void apply_syntax_colors(void)
                     x++;
                 size_t len = x - start;
                 if (is_keyword(line + start, len, c_keywords))
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_KEYWORD);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_KEYWORD);
                 else if (is_keyword(line + start, len, c_types))
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_TYPE);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_TYPE);
                 else if (is_keyword(line + start, len, c_constants))
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_CONSTANT);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_CONSTANT);
                 else if (is_type_like(line + start, len))
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_TYPE);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_TYPE);
                 else
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_IDENT);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_IDENT);
                 continue;
             }
 
@@ -401,12 +493,12 @@ static void apply_syntax_colors(void)
                 while (x < line_len && (isalnum((unsigned char)line[x]) || line[x] == 'x' || line[x] == 'X'))
                     x++;
                 if (x > start)
-                    set_color_block((ULONG)start, y, (ULONG)x, y, COLOR_NUMBER);
+                    set_color_block(editor_obj, (ULONG)start, y, (ULONG)x, y, COLOR_NUMBER);
                 continue;
             }
 
             if (line[x] != ' ' && line[x] != '\t')
-                set_color_block((ULONG)x, y, (ULONG)(x + 1), y, COLOR_IDENT);
+                set_color_block(editor_obj, (ULONG)x, y, (ULONG)(x + 1), y, COLOR_IDENT);
             x++;
         }
 
@@ -470,9 +562,18 @@ static BOOL pick_file(const char *title, BOOL saveMode, char *buf, size_t buflen
     return ok;
 }
 
-static BOOL load_file(const char *path)
+static BOOL editor_is_empty(APTR editor_obj)
 {
-    if (!path || !path[0])
+    STRPTR text = (STRPTR)DoMethod(editor_obj, MUIM_TextEditor_ExportText);
+    BOOL empty = (!text || text[0] == '\0');
+    if (text)
+        FreeVec(text);
+    return empty;
+}
+
+static BOOL load_file_into_tab(struct Tab *tab, const char *path)
+{
+    if (!tab || !path || !path[0])
         return FALSE;
 
     FILE *fp = fopen(path, "rb");
@@ -509,21 +610,24 @@ static BOOL load_file(const char *path)
     fclose(fp);
     buf[read] = '\0';
 
-    set(editor, MUIA_TextEditor_Contents, (IPTR)buf);
-    set(editor, MUIA_TextEditor_ImportHook, MUIV_TextEditor_ImportHook_Plain);
-    strncpy(current_path, path, sizeof(current_path) - 1);
-    current_path[sizeof(current_path) - 1] = '\0';
+    set(tab->editor, MUIA_TextEditor_Contents, (IPTR)buf);
+    set(tab->editor, MUIA_TextEditor_ImportHook, MUIV_TextEditor_ImportHook_Plain);
+    strncpy(tab->path, path, sizeof(tab->path) - 1);
+    tab->path[sizeof(tab->path) - 1] = '\0';
+    update_tab_title((LONG)(tab - tabs));
+    refresh_titles();
+    apply_syntax_colors(tab->editor);
 
     FreeVec(buf);
     return TRUE;
 }
 
-static BOOL save_file(const char *path)
+static BOOL save_file_from_tab(struct Tab *tab, const char *path)
 {
-    if (!path || !path[0])
+    if (!tab || !path || !path[0])
         return FALSE;
 
-    STRPTR text = (STRPTR)DoMethod(editor, MUIM_TextEditor_ExportText);
+    STRPTR text = (STRPTR)DoMethod(tab->editor, MUIM_TextEditor_ExportText);
     if (!text)
         return FALSE;
 
@@ -542,10 +646,126 @@ static BOOL save_file(const char *path)
     if (written != len)
         return FALSE;
 
-    strncpy(current_path, path, sizeof(current_path) - 1);
-    current_path[sizeof(current_path) - 1] = '\0';
+    strncpy(tab->path, path, sizeof(tab->path) - 1);
+    tab->path[sizeof(tab->path) - 1] = '\0';
+    update_tab_title((LONG)(tab - tabs));
+    refresh_titles();
     return TRUE;
 }
+
+static void apply_color_map_all(void)
+{
+    LONG i;
+    for (i = 0; i < tab_count; i++)
+        apply_color_map(tabs[i].editor);
+}
+
+static LONG add_tab(const char *path)
+{
+    if (tab_count >= MAX_TABS)
+        return -1;
+
+    APTR ed = create_editor();
+    if (!ed)
+        return -1;
+
+    DoMethod(register_group, MUIM_Group_InitChange);
+    DoMethod(register_group, MUIM_Group_AddTail, ed);
+    DoMethod(register_group, MUIM_Group_ExitChange);
+
+    tabs[tab_count].editor = ed;
+    tabs[tab_count].path[0] = '\0';
+    update_tab_title(tab_count);
+    tab_count++;
+    refresh_titles();
+
+    if (colors_ready)
+        apply_color_map(ed);
+
+    set(register_group, MUIA_Group_ActivePage, tab_count - 1);
+
+    if (path && path[0])
+        load_file_into_tab(&tabs[tab_count - 1], path);
+
+    return tab_count - 1;
+}
+
+static void close_tab(LONG idx)
+{
+    if (idx < 0 || idx >= tab_count)
+        return;
+
+    if (tab_count <= 1)
+    {
+        set(tabs[0].editor, MUIA_TextEditor_Contents, (IPTR)"");
+        tabs[0].path[0] = '\0';
+        update_tab_title(0);
+        refresh_titles();
+        return;
+    }
+
+    DoMethod(register_group, MUIM_Group_InitChange);
+    DoMethod(register_group, MUIM_Group_Remove, tabs[idx].editor);
+    DoMethod(register_group, MUIM_Group_ExitChange);
+    MUI_DisposeObject(tabs[idx].editor);
+
+    for (; idx < tab_count - 1; idx++)
+        tabs[idx] = tabs[idx + 1];
+
+    tab_count--;
+    refresh_titles();
+
+    if (idx >= tab_count)
+        idx = tab_count - 1;
+    set(register_group, MUIA_Group_ActivePage, idx);
+}
+
+static BOOL open_path_in_tab(const char *path)
+{
+    struct Tab *tab = get_active_tab();
+    if (!tab || !path || !path[0])
+        return FALSE;
+
+    if (tab->path[0] == '\0' && editor_is_empty(tab->editor))
+    {
+        return load_file_into_tab(tab, path);
+    }
+
+    return (add_tab(path) >= 0);
+}
+
+static uint32 AppMsgFunc(struct Hook *hook, APTR obj, APTR msg)
+{
+    (void)hook;
+    (void)obj;
+    struct AppMessage *amsg = *(struct AppMessage **)msg;
+    int i;
+
+    if (!amsg)
+        return 0;
+
+    for (i = 0; i < (int)amsg->am_NumArgs; i++)
+    {
+        struct WBArg *ap = &amsg->am_ArgList[i];
+        char buf[1024];
+
+        if (NameFromLock(ap->wa_Lock, buf, sizeof(buf)))
+        {
+            AddPart(buf, ap->wa_Name, sizeof(buf));
+            open_path_in_tab(buf);
+        }
+    }
+
+    return 0;
+}
+
+static struct Hook AppMsgHook =
+{
+    { NULL, NULL },
+    (HOOKFUNC)AppMsgFunc,
+    NULL,
+    NULL
+};
 
 int main(void)
 {
@@ -558,7 +778,17 @@ int main(void)
         return 0;
     }
 
-    current_path[0] = '\0';
+    tab_count = 0;
+    tabs[0].editor = create_editor();
+    if (!tabs[0].editor)
+    {
+        close_libraries();
+        return 0;
+    }
+    tabs[0].path[0] = '\0';
+    tab_count = 1;
+    update_tab_title(0);
+    refresh_titles();
 
     app = ApplicationObject,
         MUIA_Application_Title, (IPTR)"AmiWriterMUI",
@@ -568,11 +798,11 @@ int main(void)
         SubWindow, window = WindowObject,
             MUIA_Window_Title, (IPTR)"AmiWriterMUI",
             MUIA_Window_ID, MAKE_ID('A','W','M','U'),
+            MUIA_Window_AppWindow, TRUE,
             WindowContents, VGroup,
-                Child, editor = TextEditorObject,
-                    MUIA_TextEditor_FixedFont, TRUE,
-                    MUIA_TextEditor_WrapMode,  TRUE,
-                    MUIA_Background, (IPTR)"2:r2b3a33",
+                Child, register_group = RegisterObject,
+                    MUIA_Register_Titles, tab_titles,
+                    Child, tabs[0].editor,
                 End,
                 Child, status_text = TextObject,
                     MUIA_Text_Contents, (IPTR)"Ready.",
@@ -591,24 +821,34 @@ int main(void)
     DoMethod(window, MUIM_Notify, MUIA_Window_CloseRequest, TRUE,
         app, 2, MUIM_Application_ReturnID, MUIV_Application_ReturnID_Quit);
 
+    DoMethod(register_group, MUIM_Notify, MUIA_AppMessage, MUIV_EveryTime,
+        register_group, 3, MUIM_CallHook, &AppMsgHook, MUIV_TriggerValue);
+    set(app, MUIA_Application_DropObject, register_group);
+
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_NEW_TAB,
+        app, 2, MUIM_Application_ReturnID, MEN_NEW_TAB);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_OPEN,
         app, 2, MUIM_Application_ReturnID, MEN_OPEN);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_SAVE,
         app, 2, MUIM_Application_ReturnID, MEN_SAVE);
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_CLOSE_TAB,
+        app, 2, MUIM_Application_ReturnID, MEN_CLOSE_TAB);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_QUIT,
         app, 2, MUIM_Application_ReturnID, MUIV_Application_ReturnID_Quit);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_COPY,
-        editor, 2, MUIM_TextEditor_ARexxCmd, (IPTR)"Copy");
+        app, 2, MUIM_Application_ReturnID, MEN_COPY);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_PASTE,
-        editor, 2, MUIM_TextEditor_ARexxCmd, (IPTR)"Paste");
+        app, 2, MUIM_Application_ReturnID, MEN_PASTE);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_UNDO,
-        editor, 2, MUIM_TextEditor_ARexxCmd, (IPTR)"Undo");
+        app, 2, MUIM_Application_ReturnID, MEN_UNDO);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_RECOLOR,
         app, 2, MUIM_Application_ReturnID, MEN_RECOLOR);
 
     set(window, MUIA_Window_Open, TRUE);
 
     update_status("Ready.");
+
+    apply_color_map_all();
 
     ULONG sigs = 0;
     LONG last_id = 0;
@@ -622,14 +862,18 @@ int main(void)
         }
         last_id = id;
 
-        if (id == MEN_OPEN)
+        if (id == MEN_NEW_TAB)
+        {
+            add_tab(NULL);
+            update_status("New tab");
+        }
+        else if (id == MEN_OPEN)
         {
             char path[1024];
             if (pick_file("Open file", FALSE, path, sizeof(path)))
             {
-                if (load_file(path))
+                if (open_path_in_tab(path))
                 {
-                    apply_syntax_colors();
                     update_status("Loaded file");
                 }
                 else
@@ -643,9 +887,10 @@ int main(void)
         else if (id == MEN_SAVE)
         {
             char path[1024];
-            if (pick_file("Save file", TRUE, path, sizeof(path)))
+            struct Tab *tab = get_active_tab();
+            if (tab && pick_file("Save file", TRUE, path, sizeof(path)))
             {
-                if (save_file(path))
+                if (save_file_from_tab(tab, path))
                     update_status("Saved file");
                 else
                     update_status("Failed to save file");
@@ -655,9 +900,29 @@ int main(void)
                 update_status("Save cancelled");
             }
         }
+        else if (id == MEN_CLOSE_TAB)
+        {
+            close_tab(get_active_tab_index());
+            update_status("Closed tab");
+        }
+        else if (id == MEN_COPY || id == MEN_PASTE || id == MEN_UNDO)
+        {
+            APTR ed = get_active_editor();
+            if (ed)
+            {
+                if (id == MEN_COPY)
+                    DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Copy");
+                else if (id == MEN_PASTE)
+                    DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Paste");
+                else
+                    DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Undo");
+            }
+        }
         else if (id == MEN_RECOLOR)
         {
-            apply_syntax_colors();
+            APTR ed = get_active_editor();
+            if (ed)
+                apply_syntax_colors(ed);
             update_status("Recolored");
         }
 
