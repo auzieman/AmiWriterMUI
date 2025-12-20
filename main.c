@@ -194,14 +194,14 @@ static BOOL init_color_map(void)
         return FALSE;
 
     /* VSCode Dark+ inspired palette (text colors only; background is MUI theme). */
-    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0xf0<<24, 0xf0<<24, 0xf0<<24, NULL);
-    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x73<<24, 0xb7<<24, 0xf0<<24, NULL);
-    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0xe6<<24, 0xa5<<24, 0x8b<<24, NULL);
-    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x9a<<24, 0xd1<<24, 0x80<<24, NULL);
-    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0xe8<<24, 0xe0<<24, 0xa8<<24, NULL);
-    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x6b<<24, 0xd8<<24, 0xc6<<24, NULL);
-    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, 0xd9<<24, 0x9a<<24, 0xd9<<24, NULL);
-    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, 0xf2<<24, 0xd4<<24, 0x9c<<24, NULL);
+    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0xfd<<24, 0xf6<<24, 0xe3<<24, NULL);
+    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x72<<24, 0x9f<<24, 0xcf<<24, NULL);
+    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0x2a<<24, 0xa1<<24, 0x98<<24, NULL);
+    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x93<<24, 0xa1<<24, 0xa1<<24, NULL);
+    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0xd3<<24, 0x36<<24, 0x82<<24, NULL);
+    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x26<<24, 0x8b<<24, 0xd2<<24, NULL);
+    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, 0xcb<<24, 0x4b<<24, 0x16<<24, NULL);
+    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, 0xb5<<24, 0x89<<24, 0x00<<24, NULL);
 
     set(editor, MUIA_TextEditor_ColorMap, color_map);
     colors_ready = TRUE;
