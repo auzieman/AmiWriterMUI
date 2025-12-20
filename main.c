@@ -194,14 +194,14 @@ static BOOL init_color_map(void)
         return FALSE;
 
     /* VSCode Dark+ inspired palette (text colors only; background is MUI theme). */
-    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0xd4<<24, 0xd4<<24, 0xd4<<24, NULL);
-    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x56<<24, 0x9c<<24, 0xd6<<24, NULL);
-    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0xce<<24, 0x91<<24, 0x78<<24, NULL);
-    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x6a<<24, 0x99<<24, 0x55<<24, NULL);
-    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0xb5<<24, 0xce<<24, 0xa8<<24, NULL);
-    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x4e<<24, 0xc9<<24, 0xb0<<24, NULL);
-    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, 0xc5<<24, 0x86<<24, 0xc0<<24, NULL);
-    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, 0xd7<<24, 0xba<<24, 0x7d<<24, NULL);
+    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0xf0<<24, 0xf0<<24, 0xf0<<24, NULL);
+    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x73<<24, 0xb7<<24, 0xf0<<24, NULL);
+    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0xe6<<24, 0xa5<<24, 0x8b<<24, NULL);
+    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x9a<<24, 0xd1<<24, 0x80<<24, NULL);
+    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0xe8<<24, 0xe0<<24, 0xa8<<24, NULL);
+    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x6b<<24, 0xd8<<24, 0xc6<<24, NULL);
+    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, 0xd9<<24, 0x9a<<24, 0xd9<<24, NULL);
+    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, 0xf2<<24, 0xd4<<24, 0x9c<<24, NULL);
 
     set(editor, MUIA_TextEditor_ColorMap, color_map);
     colors_ready = TRUE;
@@ -533,9 +533,11 @@ int main(void)
                 Child, editor = TextEditorObject,
                     MUIA_TextEditor_FixedFont, TRUE,
                     MUIA_TextEditor_WrapMode,  TRUE,
+                    MUIA_Background, (IPTR)"2:r1e1e1e",
                 End,
                 Child, status_text = TextObject,
                     MUIA_Text_Contents, (IPTR)"Ready.",
+                    MUIA_Background, (IPTR)"2:r1e1e1e",
                 End,
             End,
         End,
