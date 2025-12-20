@@ -84,8 +84,8 @@ enum
     COLOR_COMMENT,
     COLOR_NUMBER,
     COLOR_TYPE,
-    COLOR_UNUSED1,
-    COLOR_UNUSED2,
+    COLOR_PREPROC,
+    COLOR_CONSTANT,
     COLOR_COUNT
 };
 
@@ -106,6 +106,11 @@ static const char *c_types[] = {
     "uint8","uint16","uint32","uint64","int8","int16","int32","int64",
     "ULONG","LONG","UWORD","WORD","UBYTE","BYTE","APTR","STRPTR","BOOL",
     "size_t","ssize_t",
+    NULL
+};
+
+static const char *c_constants[] = {
+    "NULL","TRUE","FALSE",
     NULL
 };
 
@@ -188,14 +193,15 @@ static BOOL init_color_map(void)
     if (!colors_cm)
         return FALSE;
 
-    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0x00<<24, 0x00<<24, 0x00<<24, NULL);
-    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x00<<24, 0x40<<24, 0xe0<<24, NULL);
-    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0x00<<24, 0x90<<24, 0x30<<24, NULL);
-    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x60<<24, 0x60<<24, 0x60<<24, NULL);
-    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0x90<<24, 0x40<<24, 0x10<<24, NULL);
-    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x80<<24, 0x00<<24, 0x80<<24, NULL);
-    color_map[COLOR_UNUSED1] = ObtainBestPenA(colors_cm, 0x00<<24, 0x80<<24, 0x80<<24, NULL);
-    color_map[COLOR_UNUSED2] = ObtainBestPenA(colors_cm, 0x80<<24, 0x80<<24, 0x00<<24, NULL);
+    /* VSCode Dark+ inspired palette (text colors only; background is MUI theme). */
+    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0xd4<<24, 0xd4<<24, 0xd4<<24, NULL);
+    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x56<<24, 0x9c<<24, 0xd6<<24, NULL);
+    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0xce<<24, 0x91<<24, 0x78<<24, NULL);
+    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x6a<<24, 0x99<<24, 0x55<<24, NULL);
+    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0xb5<<24, 0xce<<24, 0xa8<<24, NULL);
+    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x4e<<24, 0xc9<<24, 0xb0<<24, NULL);
+    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, 0xc5<<24, 0x86<<24, 0xc0<<24, NULL);
+    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, 0xd7<<24, 0xba<<24, 0x7d<<24, NULL);
 
     set(editor, MUIA_TextEditor_ColorMap, color_map);
     colors_ready = TRUE;
@@ -251,6 +257,20 @@ static void apply_syntax_colors(void)
             line_len++;
 
         size_t x = 0;
+        while (x < line_len && (line[x] == ' ' || line[x] == '\t'))
+            x++;
+        if (x < line_len && line[x] == '#')
+        {
+            set_color_block(0, y, (ULONG)(line_len - 1), y, COLOR_PREPROC);
+            p += line_len;
+            if (*p == '\n')
+            {
+                p++;
+                y++;
+            }
+            continue;
+        }
+        x = 0;
         while (x < line_len)
         {
             if (in_block_comment)
@@ -332,6 +352,8 @@ static void apply_syntax_colors(void)
                     set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_KEYWORD);
                 else if (is_keyword(line + start, len, c_types))
                     set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_TYPE);
+                else if (is_keyword(line + start, len, c_constants))
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_CONSTANT);
                 continue;
             }
 
