@@ -1,9 +1,9 @@
 # AmiWriterMUI
 
 AmiWriterMUI is a minimal MUI-based text editor for AmigaOS 4.1 that uses
-TextEditor.mcc. It supports open/save, copy/paste/undo, and a first-pass C
-syntax colorizer. This repo is intentionally small and approachable so you can
-use it as a template or tutorial for your own MUI apps.
+TextEditor.mcc. It supports open/save, copy/paste/undo, tabs, drag-and-drop,
+and a first-pass C syntax colorizer. This repo is intentionally small and
+approachable so you can use it as a template or tutorial for your own MUI apps.
 
 ![Current screenshot](screenshot.png)
 
@@ -35,6 +35,15 @@ AmiWriterMUI/AmiWriterMUI
 
 If the editor gadget fails to open, the class is usually missing.
 
+## Example workflow
+- Use Pete's FTP + a daemon on your workstation to push/pull files.
+- Use prompt chains with Codex or Copilot; this project was produced with the 5.2 model + Codex.
+- Build iterations in docker until the cross-compile succeeds.
+- Swap to Flowerpot or real hardware for native testing, then sync files back.
+- Establish the git repo early and document changes as you go.
+- Use SGrab on AmigaOS 4.1 for documentation and AI review of outcomes.
+- When ready, publish to sites like OS4Depot.
+
 ## What This Example Shows
 - Creating a MUI application and window
 - Wiring a GadTools-style menu into MUI
@@ -42,34 +51,45 @@ If the editor gadget fails to open, the class is usually missing.
 - Handling menu actions and the MUI input loop
 - Using ASL for open/save
 - Applying basic C syntax coloring
+- Managing tabs with a Register group
+- Handling drag-and-drop via AppMessage hooks
 
 ## Features
 - File open/save via ASL requester
-- Copy/Paste/Undo
+- Copy/Paste/Undo via menu and toolbar
+- Tabs with per-file titles
+- Drag-and-drop open (drops open in a tab)
+- Clipboard history popup (quick paste of recent selections)
 - Basic C syntax coloring (keywords, strings, comments, numbers, types, constants, preprocessor lines)
 - Manual `Recolor` action in the Edit menu
+- Dark editor background and tuned palette for contrast
+- Status bar messages for common actions
 
 ## Notes
 - Coloring is applied on file load and when you use `Edit -> Recolor`.
-- The palette is VSCode Dark+ inspired; background follows your MUI theme.
+- The palette is VSCode Dark+ inspired; the editor background is set explicitly.
 - Highlighting is intentionally simple and meant as a starting point.
 - Syntax highlighting is best-effort and intentionally simple.
 - If TextEditor.mcc is missing, the app will not open its editor gadget.
+- Clipboard history only captures marked selections.
 
 ## Quick Code Walkthrough
-- `open_libraries()` opens `muimaster.library`, `intuition.library`, and `asl.library` and grabs interfaces.
+- `open_libraries()` opens `muimaster.library`, `intuition.library`, `asl.library`, and `dos.library` and grabs interfaces.
 - `init_color_map()` sets up a small pen palette and assigns it to `MUIA_TextEditor_ColorMap`.
-- The window is created via `ApplicationObject` and `WindowObject`, with `TextEditorObject` as the main editor.
+- The window is created via `ApplicationObject` and `WindowObject`, with a toolbar row and `RegisterObject` for tabs.
 - Menu actions are wired with `MUIM_Notify` and handled in the `MUIM_Application_NewInput` loop.
 - `apply_syntax_colors()` scans the editor text and uses `MUIM_TextEditor_SetBlock` to color ranges.
+- Drag-and-drop uses an AppMessage hook to open files into tabs.
 
 ## Troubleshooting
 - If the build fails with missing `exec/types.h`, you are compiling outside
   the OS4 SDK environment. Use the docker command above.
 - If `Open...` or `Save...` does nothing, verify ASL is available and
   `asl.library` opens successfully on the target.
+- If the toolbar or history popup looks empty, verify `TextEditor.mcc` is installed.
 
 ## Next Steps
 - Improve the highlighter (multi-line strings, macros, more keywords)
 - Add auto-recolor on idle or after edits
 - Add a status bar for line/column and modified state
+- Add toolbar icons and a clipboard macro picker

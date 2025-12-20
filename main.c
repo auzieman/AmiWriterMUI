@@ -79,10 +79,20 @@ static APTR app = NULL;
 static APTR window = NULL;
 static APTR register_group = NULL;
 static APTR status_text = NULL;
+static APTR btn_new = NULL;
+static APTR btn_open = NULL;
+static APTR btn_save = NULL;
+static APTR btn_copy = NULL;
+static APTR btn_paste = NULL;
+static APTR btn_undo = NULL;
+static APTR hist_pop = NULL;
+static APTR hist_list = NULL;
+static APTR hist_string = NULL;
 
 static char status_buf[256];
 
 #define MAX_TABS 16
+#define MAX_HISTORY 10
 
 struct Tab
 {
@@ -94,6 +104,42 @@ struct Tab
 static struct Tab tabs[MAX_TABS];
 static STRPTR tab_titles[MAX_TABS + 1];
 static LONG tab_count = 0;
+
+static void update_history_label(const char *text)
+{
+    if (!hist_string)
+        return;
+    set(hist_string, MUIA_String_Contents, (IPTR)(text ? text : "History"));
+}
+
+static void trim_history(void)
+{
+    LONG entries = 0;
+    if (!hist_list)
+        return;
+    get(hist_list, MUIA_List_Entries, &entries);
+    while (entries > MAX_HISTORY)
+    {
+        DoMethod(hist_list, MUIM_List_Remove, MUIV_List_Remove_Last);
+        entries--;
+    }
+}
+
+static void add_history_entry(const char *text)
+{
+    STRPTR top = NULL;
+    if (!hist_list || !text || text[0] == '\0')
+        return;
+    DoMethod(hist_list, MUIM_List_GetEntry, 0, &top);
+    if (top && strcmp(top, text) == 0)
+    {
+        update_history_label(text);
+        return;
+    }
+    DoMethod(hist_list, MUIM_List_InsertSingle, (IPTR)text, MUIV_List_Insert_Top);
+    trim_history();
+    update_history_label(text);
+}
 
 enum
 {
@@ -171,6 +217,37 @@ static void update_status(const char *msg)
     status_buf[sizeof(status_buf) - 1] = '\0';
     if (status_text)
         set(status_text, MUIA_Text_Contents, status_buf);
+}
+
+static void capture_selection_to_history(APTR editor_obj)
+{
+    ULONG marked = FALSE;
+
+    get(editor_obj, MUIA_TextEditor_AreaMarked, &marked);
+    if (marked)
+    {
+        STRPTR text = NULL;
+        ULONG sx = 0, sy = 0, ex = 0, ey = 0;
+        DoMethod(editor_obj, MUIM_TextEditor_BlockInfo, &sx, &sy, &ex, &ey);
+        struct MUIP_TextEditor_ExportBlock msg = {
+            MUIM_TextEditor_ExportBlock,
+            MUIF_TextEditor_ExportBlock_TakeBlock,
+            sx, sy, ex, ey
+        };
+        text = (STRPTR)DoMethodA(editor_obj, (Msg)&msg);
+
+        if (text)
+        {
+            char buf[256];
+            size_t len = strlen(text);
+            if (len > sizeof(buf) - 1)
+                len = sizeof(buf) - 1;
+            memcpy(buf, text, len);
+            buf[len] = '\0';
+            add_history_entry(buf);
+            FreeVec(text);
+        }
+    }
 }
 
 static const char *basename_from_path(const char *path)
@@ -800,6 +877,28 @@ int main(void)
             MUIA_Window_ID, MAKE_ID('A','W','M','U'),
             MUIA_Window_AppWindow, TRUE,
             WindowContents, VGroup,
+                Child, HGroup,
+                    Child, btn_new = SimpleButton("New"),
+                    Child, btn_open = SimpleButton("Open"),
+                    Child, btn_save = SimpleButton("Save"),
+                    Child, btn_copy = SimpleButton("Copy"),
+                    Child, btn_paste = SimpleButton("Paste"),
+                    Child, btn_undo = SimpleButton("Undo"),
+                    Child, hist_pop = PopobjectObject,
+                        MUIA_Popstring_String, hist_string = StringObject,
+                            MUIA_String_Contents, (IPTR)"",
+                            MUIA_String_Accept, (IPTR)"",
+                        End,
+                        MUIA_Popstring_Button, PopButton(MUII_PopUp),
+                        MUIA_Popobject_Light, FALSE,
+                        MUIA_Popobject_Object, hist_list = ListObject,
+                            InputListFrame,
+                            MUIA_List_Input, TRUE,
+                            MUIA_List_ConstructHook, MUIV_List_ConstructHook_String,
+                            MUIA_List_DestructHook, MUIV_List_DestructHook_String,
+                        End,
+                    End,
+                End,
                 Child, register_group = RegisterObject,
                     MUIA_Register_Titles, tab_titles,
                     Child, tabs[0].editor,
@@ -825,6 +924,22 @@ int main(void)
         register_group, 3, MUIM_CallHook, &AppMsgHook, MUIV_TriggerValue);
     set(app, MUIA_Application_DropObject, register_group);
 
+    DoMethod(btn_new, MUIM_Notify, MUIA_Pressed, FALSE,
+        app, 2, MUIM_Application_ReturnID, MEN_NEW_TAB);
+    DoMethod(btn_open, MUIM_Notify, MUIA_Pressed, FALSE,
+        app, 2, MUIM_Application_ReturnID, MEN_OPEN);
+    DoMethod(btn_save, MUIM_Notify, MUIA_Pressed, FALSE,
+        app, 2, MUIM_Application_ReturnID, MEN_SAVE);
+    DoMethod(btn_copy, MUIM_Notify, MUIA_Pressed, FALSE,
+        app, 2, MUIM_Application_ReturnID, MEN_COPY);
+    DoMethod(btn_paste, MUIM_Notify, MUIA_Pressed, FALSE,
+        app, 2, MUIM_Application_ReturnID, MEN_PASTE);
+    DoMethod(btn_undo, MUIM_Notify, MUIA_Pressed, FALSE,
+        app, 2, MUIM_Application_ReturnID, MEN_UNDO);
+
+    DoMethod(hist_list, MUIM_Notify, MUIA_List_DoubleClick, TRUE,
+        hist_pop, 2, MUIM_Popstring_Close, TRUE);
+
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_NEW_TAB,
         app, 2, MUIM_Application_ReturnID, MEN_NEW_TAB);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_OPEN,
@@ -849,6 +964,7 @@ int main(void)
     update_status("Ready.");
 
     apply_color_map_all();
+    update_history_label(NULL);
 
     ULONG sigs = 0;
     LONG last_id = 0;
@@ -911,7 +1027,10 @@ int main(void)
             if (ed)
             {
                 if (id == MEN_COPY)
+                {
                     DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Copy");
+                    capture_selection_to_history(ed);
+                }
                 else if (id == MEN_PASTE)
                     DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Paste");
                 else
@@ -924,6 +1043,27 @@ int main(void)
             if (ed)
                 apply_syntax_colors(ed);
             update_status("Recolored");
+        }
+
+        if (hist_list)
+        {
+            LONG active = -1;
+            get(hist_list, MUIA_List_Active, &active);
+            if (active >= 0)
+            {
+                STRPTR entry = NULL;
+                DoMethod(hist_list, MUIM_List_GetEntry, active, &entry);
+                if (entry && entry[0])
+                {
+                    APTR ed = get_active_editor();
+                    if (ed)
+                    {
+                        DoMethod(ed, MUIM_TextEditor_InsertText, (IPTR)entry, MUIV_TextEditor_InsertText_Cursor);
+                        update_history_label(entry);
+                    }
+                    DoMethod(hist_list, MUIM_List_Select, active, MUIV_List_Select_Off, NULL);
+                }
+            }
         }
 
         if (sigs)
