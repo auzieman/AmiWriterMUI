@@ -51,7 +51,11 @@ enum
     MEN_COPY,
     MEN_PASTE,
     MEN_UNDO,
-    MEN_RECOLOR
+    MEN_RECOLOR,
+    MEN_THEME,
+    MEN_THEME_DARK,
+    MEN_THEME_LIGHT,
+    MEN_THEME_SOLAR
 };
 
 static struct NewMenu menuBar[] =
@@ -67,6 +71,10 @@ static struct NewMenu menuBar[] =
     { NM_ITEM,  (STRPTR)"Paste",   NULL, 0, 0, (APTR)MEN_PASTE },
     { NM_ITEM,  (STRPTR)"Undo",    NULL, 0, 0, (APTR)MEN_UNDO },
     { NM_ITEM,  (STRPTR)"Recolor", (STRPTR)"R", 0, 0, (APTR)MEN_RECOLOR },
+    { NM_TITLE, (STRPTR)"Theme",   0, 0, 0, (APTR)MEN_THEME },
+    { NM_ITEM,  (STRPTR)"Dark+",   0, 0, 0, (APTR)MEN_THEME_DARK },
+    { NM_ITEM,  (STRPTR)"Light",   0, 0, 0, (APTR)MEN_THEME_LIGHT },
+    { NM_ITEM,  (STRPTR)"Solar",   0, 0, 0, (APTR)MEN_THEME_SOLAR },
     { NM_END,   NULL,               0, 0, 0, 0 }
 };
 
@@ -109,6 +117,9 @@ struct Tab
 static struct Tab tabs[MAX_TABS];
 static STRPTR tab_titles[MAX_TABS + 1];
 static LONG tab_count = 0;
+static STRPTR history_full[MAX_HISTORY];
+static LONG history_count = 0;
+static LONG current_theme = 0;
 
 /* --- Clipboard history helpers --- */
 static const char *history_preview(const char *text)
@@ -154,33 +165,42 @@ static void update_history_label(const char *text)
     set(hist_string, MUIA_String_Contents, (IPTR)history_preview(text));
 }
 
-static void trim_history(void)
-{
-    LONG entries = 0;
-    if (!hist_list)
-        return;
-    get(hist_list, MUIA_List_Entries, &entries);
-    while (entries > MAX_HISTORY)
-    {
-        DoMethod(hist_list, MUIM_List_Remove, MUIV_List_Remove_Last);
-        entries--;
-    }
-}
-
 static void add_history_entry(const char *text)
 {
-    STRPTR top = NULL;
     if (!hist_list || !text || text[0] == '\0')
         return;
-    DoMethod(hist_list, MUIM_List_GetEntry, 0, &top);
-    if (top && strcmp(top, text) == 0)
+    if (history_count > 0 && history_full[0] && strcmp(history_full[0], text) == 0)
     {
         update_history_label(text);
         return;
     }
-    DoMethod(hist_list, MUIM_List_InsertSingle, (IPTR)text, MUIV_List_Insert_Top);
-    trim_history();
-    update_history_label(text);
+    size_t len = strlen(text);
+    if (len > HISTORY_ENTRY_MAX)
+        len = HISTORY_ENTRY_MAX;
+    STRPTR copy = (STRPTR)AllocVecTags((ULONG)len + 1, AVT_ClearWithValue, 0, TAG_DONE);
+    if (!copy)
+        return;
+    memcpy(copy, text, len);
+    copy[len] = '\0';
+
+    if (history_count == MAX_HISTORY)
+    {
+        history_count--;
+        if (history_full[history_count])
+        {
+            FreeVec(history_full[history_count]);
+            history_full[history_count] = NULL;
+        }
+        DoMethod(hist_list, MUIM_List_Remove, MUIV_List_Remove_Last);
+    }
+
+    for (LONG i = history_count; i > 0; i--)
+        history_full[i] = history_full[i - 1];
+    history_full[0] = copy;
+    history_count++;
+
+    DoMethod(hist_list, MUIM_List_InsertSingle, (IPTR)history_preview(copy), MUIV_List_Insert_Top);
+    update_history_label(copy);
 }
 
 /* --- Syntax coloring --- */
@@ -201,6 +221,31 @@ enum
 static LONG color_map[COLOR_COUNT];
 static BOOL colors_ready = FALSE;
 static struct ColorMap *colors_cm = NULL;
+
+struct Theme
+{
+    const char *name;
+    const char *background;
+    ULONG colors[COLOR_COUNT];
+};
+
+static const struct Theme themes[] = {
+    {
+        "Dark+",
+        "2:r2b3a33",
+        { 0xFFFFFF, 0x9FC5FF, 0xA8F4A0, 0xC6D2D9, 0xFF9FC4, 0x9EE8FF, 0xBBD9FF, 0xD8B7FF, 0xFFD6A6 }
+    },
+    {
+        "Light",
+        "2:rf5f5f5",
+        { 0x1E1E1E, 0x1C4ACB, 0x2D7D46, 0x6B7280, 0xB00020, 0x00678F, 0x1C4F8F, 0x7A3E9D, 0xB45309 }
+    },
+    {
+        "Solar",
+        "2:r002b36",
+        { 0x93A1A1, 0xB58900, 0x2AA198, 0x586E75, 0xD33682, 0x268BD2, 0x839496, 0x6C71C4, 0xCB4B16 }
+    }
+};
 
 static const char *c_keywords[] = {
     "auto","break","case","char","const","continue","default","do","double",
@@ -253,6 +298,11 @@ static ULONG rgb_r(ULONG rgb) { return rgb_comp(rgb, 16); }
 static ULONG rgb_g(ULONG rgb) { return rgb_comp(rgb, 8); }
 static ULONG rgb_b(ULONG rgb) { return rgb_comp(rgb, 0); }
 
+static const struct Theme *get_theme(void)
+{
+    return &themes[current_theme];
+}
+
 static void update_status(const char *msg)
 {
     if (!msg) msg = "";
@@ -282,17 +332,7 @@ static void capture_selection_to_history(APTR editor_obj)
 
         if (text)
         {
-            size_t len = strlen(text);
-            if (len > HISTORY_ENTRY_MAX)
-                len = HISTORY_ENTRY_MAX;
-            STRPTR copy = (STRPTR)AllocVecTags((ULONG)len + 1, AVT_ClearWithValue, 0, TAG_DONE);
-            if (copy)
-            {
-                memcpy(copy, text, len);
-                copy[len] = '\0';
-                add_history_entry(copy);
-                FreeVec(copy);
-            }
+            add_history_entry(text);
             FreeVec(text);
         }
     }
@@ -352,20 +392,23 @@ static APTR get_active_editor(void)
 
 static APTR create_editor_page(APTR *out_editor)
 {
+    APTR vprop = PropObject,
+        PropFrame,
+        MUIA_Prop_Horiz, FALSE,
+        MUIA_FixWidth, 10,
+    End;
+
     APTR editor = TextEditorObject,
         MUIA_TextEditor_FixedFont, TRUE,
         MUIA_TextEditor_WrapMode,  TRUE,
-        MUIA_TextEditor_InVirtualGroup, TRUE,
-        MUIA_Background, (IPTR)"2:r2b3a33",
+        MUIA_TextEditor_Slider, vprop,
+        MUIA_TextEditor_AutoClip, TRUE,
+        MUIA_Background, (IPTR)get_theme()->background,
     End;
 
-    APTR page = ScrollgroupObject,
-        MUIA_Scrollgroup_UseWinBorder, TRUE,
-        MUIA_Scrollgroup_FreeHoriz, FALSE,
-        MUIA_Scrollgroup_Contents, VirtgroupObject,
-            VirtualFrame,
-            Child, editor,
-        End,
+    APTR page = HGroup,
+        Child, editor,
+        Child, vprop,
     End;
 
     if (out_editor)
@@ -407,19 +450,22 @@ static BOOL open_libraries(void)
     return TRUE;
 }
 
+static void release_color_map(void)
+{
+    if (!colors_ready || !colors_cm)
+        return;
+    for (size_t i = 0; i < COLOR_COUNT; i++)
+    {
+        if (color_map[i] >= 0)
+            ReleasePen(colors_cm, color_map[i]);
+    }
+    colors_ready = FALSE;
+    colors_cm = NULL;
+}
+
 static void close_libraries(void)
 {
-    if (colors_ready && colors_cm)
-    {
-        size_t i;
-        for (i = 0; i < COLOR_COUNT; i++)
-        {
-            if (color_map[i] >= 0)
-                ReleasePen(colors_cm, color_map[i]);
-        }
-        colors_ready = FALSE;
-        colors_cm = NULL;
-    }
+    release_color_map();
     if (IGraphics) { DropInterface((struct Interface *)IGraphics); IGraphics = NULL; }
     if (GraphicsBase) { CloseLibrary(GraphicsBase); GraphicsBase = NULL; }
     if (IDOS) { DropInterface((struct Interface *)IDOS); IDOS = NULL; }
@@ -454,16 +500,12 @@ static BOOL init_color_map(void)
     if (!colors_cm)
         return FALSE;
 
-    /* Web-hex based palette tuned for higher contrast on dark backgrounds. */
-    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, rgb_r(0xFFFFFF), rgb_g(0xFFFFFF), rgb_b(0xFFFFFF), NULL);
-    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, rgb_r(0x9FC5FF), rgb_g(0x9FC5FF), rgb_b(0x9FC5FF), NULL);
-    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, rgb_r(0xA8F4A0), rgb_g(0xA8F4A0), rgb_b(0xA8F4A0), NULL);
-    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, rgb_r(0xC6D2D9), rgb_g(0xC6D2D9), rgb_b(0xC6D2D9), NULL);
-    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, rgb_r(0xFF9FC4), rgb_g(0xFF9FC4), rgb_b(0xFF9FC4), NULL);
-    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, rgb_r(0x9EE8FF), rgb_g(0x9EE8FF), rgb_b(0x9EE8FF), NULL);
-    color_map[COLOR_IDENT]   = ObtainBestPenA(colors_cm, rgb_r(0xBBD9FF), rgb_g(0xBBD9FF), rgb_b(0xBBD9FF), NULL);
-    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, rgb_r(0xD8B7FF), rgb_g(0xD8B7FF), rgb_b(0xD8B7FF), NULL);
-    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, rgb_r(0xFFD6A6), rgb_g(0xFFD6A6), rgb_b(0xFFD6A6), NULL);
+    const struct Theme *theme = get_theme();
+    for (size_t i = 0; i < COLOR_COUNT; i++)
+    {
+        ULONG rgb = theme->colors[i];
+        color_map[i] = ObtainBestPenA(colors_cm, rgb_r(rgb), rgb_g(rgb), rgb_b(rgb), NULL);
+    }
 
     colors_ready = TRUE;
     return TRUE;
@@ -506,6 +548,7 @@ static void apply_syntax_colors(APTR editor_obj)
     if (!text)
         return;
 
+    set(editor_obj, MUIA_TextEditor_Quiet, TRUE);
     apply_color_map(editor_obj);
 
     DoMethod(editor_obj, MUIM_TextEditor_SetBlock,
@@ -654,6 +697,7 @@ static void apply_syntax_colors(APTR editor_obj)
     }
 
     FreeVec(text);
+    set(editor_obj, MUIA_TextEditor_Quiet, FALSE);
 }
 
 /* --- File requesters and IO --- */
@@ -802,6 +846,26 @@ static void apply_color_map_all(void)
     LONG i;
     for (i = 0; i < tab_count; i++)
         apply_color_map(tabs[i].editor);
+}
+
+static void apply_theme(LONG theme_idx, BOOL recolor_all)
+{
+    if (theme_idx < 0 || theme_idx >= (LONG)(sizeof(themes) / sizeof(themes[0])))
+        return;
+    current_theme = theme_idx;
+    release_color_map();
+
+    if (status_text)
+        set(status_text, MUIA_Background, (IPTR)get_theme()->background);
+    for (LONG i = 0; i < tab_count; i++)
+        set(tabs[i].editor, MUIA_Background, (IPTR)get_theme()->background);
+
+    apply_color_map_all();
+    if (recolor_all)
+    {
+        for (LONG i = 0; i < tab_count; i++)
+            apply_syntax_colors(tabs[i].editor);
+    }
 }
 
 static LONG add_tab(const char *path)
@@ -975,7 +1039,7 @@ int main(void)
                 End,
                 Child, status_text = TextObject,
                     MUIA_Text_Contents, (IPTR)"Ready.",
-                    MUIA_Background, (IPTR)"2:r2b3a33",
+                    MUIA_Background, (IPTR)get_theme()->background,
                 End,
             End,
         End,
@@ -1028,12 +1092,18 @@ int main(void)
         app, 2, MUIM_Application_ReturnID, MEN_UNDO);
     DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_RECOLOR,
         app, 2, MUIM_Application_ReturnID, MEN_RECOLOR);
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_THEME_DARK,
+        app, 2, MUIM_Application_ReturnID, MEN_THEME_DARK);
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_THEME_LIGHT,
+        app, 2, MUIM_Application_ReturnID, MEN_THEME_LIGHT);
+    DoMethod(app, MUIM_Notify, MUIA_Application_MenuAction, MEN_THEME_SOLAR,
+        app, 2, MUIM_Application_ReturnID, MEN_THEME_SOLAR);
 
     set(window, MUIA_Window_Open, TRUE);
 
     update_status("Ready.");
 
-    apply_color_map_all();
+    apply_theme(current_theme, FALSE);
     update_history_label(NULL);
 
     ULONG sigs = 0;
@@ -1041,7 +1111,9 @@ int main(void)
     LONG id;
     while ((id = (LONG)DoMethod(app, MUIM_Application_NewInput, &sigs)) != MUIV_Application_ReturnID_Quit)
     {
-        if ((id == MEN_OPEN || id == MEN_SAVE || id == MEN_PASTE || id == MEN_RECOLOR) && id == last_id && sigs == 0)
+        if ((id == MEN_OPEN || id == MEN_SAVE || id == MEN_PASTE || id == MEN_RECOLOR ||
+             id == MEN_THEME_DARK || id == MEN_THEME_LIGHT || id == MEN_THEME_SOLAR) &&
+            id == last_id && sigs == 0)
         {
             last_id = 0;
             continue;
@@ -1114,6 +1186,19 @@ int main(void)
                 apply_syntax_colors(ed);
             update_status("Recolored");
         }
+        else if (id == MEN_THEME_DARK || id == MEN_THEME_LIGHT || id == MEN_THEME_SOLAR)
+        {
+            if (id == MEN_THEME_DARK)
+                apply_theme(0, FALSE);
+            else if (id == MEN_THEME_LIGHT)
+                apply_theme(1, FALSE);
+            else
+                apply_theme(2, FALSE);
+            APTR ed = get_active_editor();
+            if (ed)
+                apply_syntax_colors(ed);
+            update_status("Theme updated");
+        }
 
         if (hist_list)
         {
@@ -1122,15 +1207,13 @@ int main(void)
             get(hist_list, MUIA_List_Active, &active);
             if (active >= 0 && active != last_history_pick)
             {
-                STRPTR entry = NULL;
-                DoMethod(hist_list, MUIM_List_GetEntry, active, &entry);
-                if (entry && entry[0])
+                if (active < history_count && history_full[active])
                 {
                     APTR ed = get_active_editor();
                     if (ed)
                     {
-                        DoMethod(ed, MUIM_TextEditor_InsertText, (IPTR)entry, MUIV_TextEditor_InsertText_Cursor);
-                        update_history_label(entry);
+                        DoMethod(ed, MUIM_TextEditor_InsertText, (IPTR)history_full[active], MUIV_TextEditor_InsertText_Cursor);
+                        update_history_label(history_full[active]);
                     }
                     DoMethod(hist_list, MUIM_List_Select, active, MUIV_List_Select_Off, NULL);
                     set(hist_list, MUIA_List_Active, MUIV_List_Active_Off);

@@ -5,7 +5,10 @@ TextEditor.mcc. It supports open/save, copy/paste/undo, tabs, drag-and-drop,
 and a first-pass C syntax colorizer. This repo is intentionally small and
 approachable so you can use it as a template or tutorial for your own MUI apps.
 
-![Current screenshot](screenshot.png)
+## Screenshots
+![Editor (Dark+ theme)](screenshot.png)
+![Editor (Dark+ theme, tabs + toolbar)](screenshot2.png)
+![Editor (Light theme, theme menu test)](screenshot3.png)
 
 ## Requirements (target)
 - AmigaOS 4.1
@@ -62,6 +65,7 @@ If the editor gadget fails to open, the class is usually missing.
 - Clipboard history popup (quick paste of recent selections)
 - Basic C syntax coloring (keywords, strings, comments, numbers, types, constants, preprocessor lines)
 - Manual `Recolor` action in the Edit menu
+- Theme menu with Dark+, Light, and Solar palettes
 - Dark editor background and tuned palette for contrast
 - Status bar messages for common actions
 
