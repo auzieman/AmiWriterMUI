@@ -6,9 +6,10 @@ and a first-pass C syntax colorizer. This repo is intentionally small and
 approachable so you can use it as a template or tutorial for your own MUI apps.
 
 ## Screenshots
-![Editor (Dark+ theme)](screenshot.png)
-![Editor (Dark+ theme, tabs + toolbar)](screenshot2.png)
-![Editor (Light theme, theme menu test)](screenshot3.png)
+![Editor (Default theme)](screenshot.png)
+![Editor (Dark+ theme)](screenshot2.png)
+![Editor (Light theme)](screenshot3.png)
+![Editor (Solar theme)](screenshot4.png)
 
 ## Requirements (target)
 - AmigaOS 4.1
