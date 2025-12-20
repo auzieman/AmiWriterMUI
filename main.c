@@ -95,9 +95,11 @@ static char status_buf[256];
 
 #define MAX_TABS 16
 #define MAX_HISTORY 10
+#define HISTORY_PREVIEW_LEN 48
 
 struct Tab
 {
+    APTR page;
     APTR editor;
     char path[1024];
     char title[64];
@@ -108,11 +110,47 @@ static STRPTR tab_titles[MAX_TABS + 1];
 static LONG tab_count = 0;
 
 /* --- Clipboard history helpers --- */
+static const char *history_preview(const char *text)
+{
+    static char buf[HISTORY_PREVIEW_LEN + 1];
+    size_t i = 0;
+    BOOL prev_space = FALSE;
+
+    if (!text || text[0] == '\0')
+        return "History";
+
+    while (*text && i < HISTORY_PREVIEW_LEN)
+    {
+        unsigned char c = (unsigned char)*text++;
+        if (c == '\n' || c == '\r' || c == '\t' || c < ' ')
+            c = ' ';
+
+        if (c == ' ')
+        {
+            if (prev_space)
+                continue;
+            prev_space = TRUE;
+        }
+        else
+        {
+            prev_space = FALSE;
+        }
+
+        buf[i++] = (char)c;
+    }
+
+    while (i > 0 && buf[i - 1] == ' ')
+        i--;
+
+    buf[i] = '\0';
+    return buf[0] ? buf : "History";
+}
+
 static void update_history_label(const char *text)
 {
     if (!hist_string)
         return;
-    set(hist_string, MUIA_String_Contents, (IPTR)(text ? text : "History"));
+    set(hist_string, MUIA_String_Contents, (IPTR)history_preview(text));
 }
 
 static void trim_history(void)
@@ -307,13 +345,26 @@ static APTR get_active_editor(void)
     return tab ? tab->editor : NULL;
 }
 
-static APTR create_editor(void)
+static APTR create_editor_page(APTR *out_editor)
 {
-    return TextEditorObject,
+    APTR editor = TextEditorObject,
         MUIA_TextEditor_FixedFont, TRUE,
         MUIA_TextEditor_WrapMode,  TRUE,
+        MUIA_TextEditor_InVirtualGroup, TRUE,
         MUIA_Background, (IPTR)"2:r2b3a33",
     End;
+
+    APTR page = ScrollgroupObject,
+        MUIA_Scrollgroup_FreeHoriz, FALSE,
+        MUIA_Scrollgroup_Contents, VirtgroupObject,
+            VirtualFrame,
+            Child, editor,
+        End,
+    End;
+
+    if (out_editor)
+        *out_editor = editor;
+    return page;
 }
 
 /* --- Library open/close --- */
@@ -754,14 +805,16 @@ static LONG add_tab(const char *path)
     if (tab_count >= MAX_TABS)
         return -1;
 
-    APTR ed = create_editor();
-    if (!ed)
+    APTR ed = NULL;
+    APTR page = create_editor_page(&ed);
+    if (!page || !ed)
         return -1;
 
     DoMethod(register_group, MUIM_Group_InitChange);
-    DoMethod(register_group, MUIM_Group_AddTail, ed);
+    DoMethod(register_group, MUIM_Group_AddTail, page);
     DoMethod(register_group, MUIM_Group_ExitChange);
 
+    tabs[tab_count].page = page;
     tabs[tab_count].editor = ed;
     tabs[tab_count].path[0] = '\0';
     update_tab_title(tab_count);
@@ -796,7 +849,7 @@ static void close_tab(LONG idx)
     DoMethod(register_group, MUIM_Group_InitChange);
     DoMethod(register_group, MUIM_Group_Remove, tabs[idx].editor);
     DoMethod(register_group, MUIM_Group_ExitChange);
-    MUI_DisposeObject(tabs[idx].editor);
+    MUI_DisposeObject(tabs[idx].page);
 
     for (; idx < tab_count - 1; idx++)
         tabs[idx] = tabs[idx + 1];
@@ -869,8 +922,8 @@ int main(void)
     }
 
     tab_count = 0;
-    tabs[0].editor = create_editor();
-    if (!tabs[0].editor)
+    tabs[0].page = create_editor_page(&tabs[0].editor);
+    if (!tabs[0].page || !tabs[0].editor)
     {
         close_libraries();
         return 0;
@@ -914,7 +967,7 @@ int main(void)
                 End,
                 Child, register_group = RegisterObject,
                     MUIA_Register_Titles, tab_titles,
-                    Child, tabs[0].editor,
+                    Child, tabs[0].page,
                 End,
                 Child, status_text = TextObject,
                     MUIA_Text_Contents, (IPTR)"Ready.",
@@ -984,7 +1037,7 @@ int main(void)
     LONG id;
     while ((id = (LONG)DoMethod(app, MUIM_Application_NewInput, &sigs)) != MUIV_Application_ReturnID_Quit)
     {
-        if ((id == MEN_OPEN || id == MEN_SAVE) && id == last_id && sigs == 0)
+        if ((id == MEN_OPEN || id == MEN_SAVE || id == MEN_PASTE) && id == last_id && sigs == 0)
         {
             last_id = 0;
             continue;

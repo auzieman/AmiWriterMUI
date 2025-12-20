@@ -83,6 +83,7 @@ If the editor gadget fails to open, the class is usually missing.
 
 ## Code Concepts
 - See `docs/CONCEPTS.md` for a guided tour of tabs, history, file IO, and the colorizer.
+- See `docs/PROJECT_NOTES.md` for build setup and collaboration notes.
 
 ## Troubleshooting
 - If the build fails with missing `exec/types.h`, you are compiling outside
