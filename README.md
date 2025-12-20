@@ -81,6 +81,9 @@ If the editor gadget fails to open, the class is usually missing.
 - `apply_syntax_colors()` scans the editor text and uses `MUIM_TextEditor_SetBlock` to color ranges.
 - Drag-and-drop uses an AppMessage hook to open files into tabs.
 
+## Code Concepts
+- See `docs/CONCEPTS.md` for a guided tour of tabs, history, file IO, and the colorizer.
+
 ## Troubleshooting
 - If the build fails with missing `exec/types.h`, you are compiling outside
   the OS4 SDK environment. Use the docker command above.

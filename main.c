@@ -28,6 +28,7 @@ typedef ULONG IPTR;
 #define IPTR_DEFINED 1
 #endif
 
+/* --- OS4 library interfaces --- */
 struct Library *MUIMasterBase = NULL;
 struct MUIMasterIFace *IMUIMaster = NULL;
 struct IntuitionBase *IntuitionBase = NULL;
@@ -69,6 +70,7 @@ static struct NewMenu menuBar[] =
     { NM_END,   NULL,               0, 0, 0, 0 }
 };
 
+/* --- UI state --- */
 struct _FRPartial {
     APTR  rf_Reserved1;
     char *rf_File;
@@ -105,6 +107,7 @@ static struct Tab tabs[MAX_TABS];
 static STRPTR tab_titles[MAX_TABS + 1];
 static LONG tab_count = 0;
 
+/* --- Clipboard history helpers --- */
 static void update_history_label(const char *text)
 {
     if (!hist_string)
@@ -141,6 +144,7 @@ static void add_history_entry(const char *text)
     update_history_label(text);
 }
 
+/* --- Syntax coloring --- */
 enum
 {
     COLOR_NORMAL = 0,
@@ -219,6 +223,7 @@ static void update_status(const char *msg)
         set(status_text, MUIA_Text_Contents, status_buf);
 }
 
+/* --- Selection capture for history --- */
 static void capture_selection_to_history(APTR editor_obj)
 {
     ULONG marked = FALSE;
@@ -250,6 +255,7 @@ static void capture_selection_to_history(APTR editor_obj)
     }
 }
 
+/* --- Tab helpers --- */
 static const char *basename_from_path(const char *path)
 {
     const char *slash = strrchr(path, '/');
@@ -310,6 +316,7 @@ static APTR create_editor(void)
     End;
 }
 
+/* --- Library open/close --- */
 static BOOL open_libraries(void)
 {
     MUIMasterBase = OpenLibrary("muimaster.library", 20);
@@ -368,6 +375,7 @@ static void close_libraries(void)
     if (MUIMasterBase) { CloseLibrary(MUIMasterBase); MUIMasterBase = NULL; }
 }
 
+/* --- Color palette --- */
 static BOOL init_color_map(void)
 {
     struct Window *win = NULL;
@@ -404,6 +412,7 @@ static BOOL init_color_map(void)
     return TRUE;
 }
 
+/* --- Colorizer --- */
 static void apply_color_map(APTR editor_obj)
 {
     if (!editor_obj)
@@ -590,6 +599,7 @@ static void apply_syntax_colors(APTR editor_obj)
     FreeVec(text);
 }
 
+/* --- File requesters and IO --- */
 static BOOL pick_file(const char *title, BOOL saveMode, char *buf, size_t buflen)
 {
     struct Window *win = NULL;
@@ -639,6 +649,7 @@ static BOOL pick_file(const char *title, BOOL saveMode, char *buf, size_t buflen
     return ok;
 }
 
+/* --- File open/save --- */
 static BOOL editor_is_empty(APTR editor_obj)
 {
     STRPTR text = (STRPTR)DoMethod(editor_obj, MUIM_TextEditor_ExportText);
@@ -730,6 +741,7 @@ static BOOL save_file_from_tab(struct Tab *tab, const char *path)
     return TRUE;
 }
 
+/* --- Tabs: add/close/load/save --- */
 static void apply_color_map_all(void)
 {
     LONG i;
@@ -811,6 +823,7 @@ static BOOL open_path_in_tab(const char *path)
     return (add_tab(path) >= 0);
 }
 
+/* --- Drag and drop --- */
 static uint32 AppMsgFunc(struct Hook *hook, APTR obj, APTR msg)
 {
     (void)hook;
@@ -1028,8 +1041,8 @@ int main(void)
             {
                 if (id == MEN_COPY)
                 {
-                    DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Copy");
                     capture_selection_to_history(ed);
+                    DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Copy");
                 }
                 else if (id == MEN_PASTE)
                     DoMethod(ed, MUIM_TextEditor_ARexxCmd, (IPTR)"Paste");
@@ -1047,9 +1060,10 @@ int main(void)
 
         if (hist_list)
         {
+            static LONG last_history_pick = -1;
             LONG active = -1;
             get(hist_list, MUIA_List_Active, &active);
-            if (active >= 0)
+            if (active >= 0 && active != last_history_pick)
             {
                 STRPTR entry = NULL;
                 DoMethod(hist_list, MUIM_List_GetEntry, active, &entry);
@@ -1062,6 +1076,8 @@ int main(void)
                         update_history_label(entry);
                     }
                     DoMethod(hist_list, MUIM_List_Select, active, MUIV_List_Select_Off, NULL);
+                    set(hist_list, MUIA_List_Active, MUIV_List_Active_Off);
+                    last_history_pick = -1;
                 }
             }
         }
