@@ -114,6 +114,15 @@ static const char *c_constants[] = {
     NULL
 };
 
+static ULONG rgb_comp(ULONG rgb, int shift)
+{
+    return ((rgb >> shift) & 0xff) << 24;
+}
+
+static ULONG rgb_r(ULONG rgb) { return rgb_comp(rgb, 16); }
+static ULONG rgb_g(ULONG rgb) { return rgb_comp(rgb, 8); }
+static ULONG rgb_b(ULONG rgb) { return rgb_comp(rgb, 0); }
+
 static void update_status(const char *msg)
 {
     if (!msg) msg = "";
@@ -193,15 +202,15 @@ static BOOL init_color_map(void)
     if (!colors_cm)
         return FALSE;
 
-    /* VSCode Dark+ inspired palette (text colors only; background is MUI theme). */
-    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, 0xfd<<24, 0xf6<<24, 0xe3<<24, NULL);
-    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, 0x72<<24, 0x9f<<24, 0xcf<<24, NULL);
-    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, 0x2a<<24, 0xa1<<24, 0x98<<24, NULL);
-    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, 0x93<<24, 0xa1<<24, 0xa1<<24, NULL);
-    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, 0xd3<<24, 0x36<<24, 0x82<<24, NULL);
-    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, 0x26<<24, 0x8b<<24, 0xd2<<24, NULL);
-    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, 0xcb<<24, 0x4b<<24, 0x16<<24, NULL);
-    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, 0xb5<<24, 0x89<<24, 0x00<<24, NULL);
+    /* Web-hex based palette tuned for higher contrast on dark backgrounds. */
+    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, rgb_r(0xE6E6E6), rgb_g(0xE6E6E6), rgb_b(0xE6E6E6), NULL);
+    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, rgb_r(0x7AA2F7), rgb_g(0x7AA2F7), rgb_b(0x7AA2F7), NULL);
+    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, rgb_r(0x9ECE6A), rgb_g(0x9ECE6A), rgb_b(0x9ECE6A), NULL);
+    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, rgb_r(0x7F8FB2), rgb_g(0x7F8FB2), rgb_b(0x7F8FB2), NULL);
+    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, rgb_r(0xF7768E), rgb_g(0xF7768E), rgb_b(0xF7768E), NULL);
+    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, rgb_r(0x7DCFFF), rgb_g(0x7DCFFF), rgb_b(0x7DCFFF), NULL);
+    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, rgb_r(0xBB9AF7), rgb_g(0xBB9AF7), rgb_b(0xBB9AF7), NULL);
+    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, rgb_r(0xFF9E64), rgb_g(0xFF9E64), rgb_b(0xFF9E64), NULL);
 
     set(editor, MUIA_TextEditor_ColorMap, color_map);
     colors_ready = TRUE;
