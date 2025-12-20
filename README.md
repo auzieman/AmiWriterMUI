@@ -85,6 +85,24 @@ If the editor gadget fails to open, the class is usually missing.
 - See `docs/CONCEPTS.md` for a guided tour of tabs, history, file IO, and the colorizer.
 - See `docs/PROJECT_NOTES.md` for build setup and collaboration notes.
 
+## Issue Helper (Gogs)
+If your container SSL intercept breaks validation, this helper posts issues
+with certificate verification disabled.
+
+```
+export GOGS_BASE="https://dtlab.auzietek.com"
+export GOGS_REPO="auzieman/AmiWriterMUI"
+python3 tools/post_issue.py --token "...your token..." \
+  --title "Bug: double paste" --body "Alt-V triggers twice."
+
+Optional extras:
+```
+python3 tools/post_issue.py --token "...your token..." \
+  --assignee "auzieman" --labels 1 2 --verbose \
+  --title "Test issue" --body "Testing post_issue.py from Codex"
+```
+```
+
 ## Troubleshooting
 - If the build fails with missing `exec/types.h`, you are compiling outside
   the OS4 SDK environment. Use the docker command above.

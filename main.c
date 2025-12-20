@@ -63,9 +63,9 @@ static struct NewMenu menuBar[] =
     { NM_ITEM,  (STRPTR)"Close Tab", (STRPTR)"W", 0, 0, (APTR)MEN_CLOSE_TAB },
     { NM_ITEM,  (STRPTR)"Quit",    (STRPTR)"Q", 0, 0, (APTR)MEN_QUIT },
     { NM_TITLE, (STRPTR)"Edit",    0, 0, 0, (APTR)MEN_EDIT },
-    { NM_ITEM,  (STRPTR)"Copy",    (STRPTR)"C", 0, 0, (APTR)MEN_COPY },
-    { NM_ITEM,  (STRPTR)"Paste",   (STRPTR)"V", 0, 0, (APTR)MEN_PASTE },
-    { NM_ITEM,  (STRPTR)"Undo",    (STRPTR)"Z", 0, 0, (APTR)MEN_UNDO },
+    { NM_ITEM,  (STRPTR)"Copy",    NULL, 0, 0, (APTR)MEN_COPY },
+    { NM_ITEM,  (STRPTR)"Paste",   NULL, 0, 0, (APTR)MEN_PASTE },
+    { NM_ITEM,  (STRPTR)"Undo",    NULL, 0, 0, (APTR)MEN_UNDO },
     { NM_ITEM,  (STRPTR)"Recolor", (STRPTR)"R", 0, 0, (APTR)MEN_RECOLOR },
     { NM_END,   NULL,               0, 0, 0, 0 }
 };
@@ -96,6 +96,7 @@ static char status_buf[256];
 #define MAX_TABS 16
 #define MAX_HISTORY 10
 #define HISTORY_PREVIEW_LEN 48
+#define HISTORY_ENTRY_MAX 2048
 
 struct Tab
 {
@@ -281,13 +282,17 @@ static void capture_selection_to_history(APTR editor_obj)
 
         if (text)
         {
-            char buf[256];
             size_t len = strlen(text);
-            if (len > sizeof(buf) - 1)
-                len = sizeof(buf) - 1;
-            memcpy(buf, text, len);
-            buf[len] = '\0';
-            add_history_entry(buf);
+            if (len > HISTORY_ENTRY_MAX)
+                len = HISTORY_ENTRY_MAX;
+            STRPTR copy = (STRPTR)AllocVecTags((ULONG)len + 1, AVT_ClearWithValue, 0, TAG_DONE);
+            if (copy)
+            {
+                memcpy(copy, text, len);
+                copy[len] = '\0';
+                add_history_entry(copy);
+                FreeVec(copy);
+            }
             FreeVec(text);
         }
     }
@@ -355,6 +360,7 @@ static APTR create_editor_page(APTR *out_editor)
     End;
 
     APTR page = ScrollgroupObject,
+        MUIA_Scrollgroup_UseWinBorder, TRUE,
         MUIA_Scrollgroup_FreeHoriz, FALSE,
         MUIA_Scrollgroup_Contents, VirtgroupObject,
             VirtualFrame,
@@ -751,8 +757,7 @@ static BOOL load_file_into_tab(struct Tab *tab, const char *path)
 
     set(tab->editor, MUIA_TextEditor_Contents, (IPTR)buf);
     set(tab->editor, MUIA_TextEditor_ImportHook, MUIV_TextEditor_ImportHook_Plain);
-    strncpy(tab->path, path, sizeof(tab->path) - 1);
-    tab->path[sizeof(tab->path) - 1] = '\0';
+    snprintf(tab->path, sizeof(tab->path), "%s", path);
     update_tab_title((LONG)(tab - tabs));
     refresh_titles();
     apply_syntax_colors(tab->editor);
@@ -785,8 +790,7 @@ static BOOL save_file_from_tab(struct Tab *tab, const char *path)
     if (written != len)
         return FALSE;
 
-    strncpy(tab->path, path, sizeof(tab->path) - 1);
-    tab->path[sizeof(tab->path) - 1] = '\0';
+    snprintf(tab->path, sizeof(tab->path), "%s", path);
     update_tab_title((LONG)(tab - tabs));
     refresh_titles();
     return TRUE;
@@ -1037,7 +1041,7 @@ int main(void)
     LONG id;
     while ((id = (LONG)DoMethod(app, MUIM_Application_NewInput, &sigs)) != MUIV_Application_ReturnID_Quit)
     {
-        if ((id == MEN_OPEN || id == MEN_SAVE || id == MEN_PASTE) && id == last_id && sigs == 0)
+        if ((id == MEN_OPEN || id == MEN_SAVE || id == MEN_PASTE || id == MEN_RECOLOR) && id == last_id && sigs == 0)
         {
             last_id = 0;
             continue;
