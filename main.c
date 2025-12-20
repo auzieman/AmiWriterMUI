@@ -84,6 +84,7 @@ enum
     COLOR_COMMENT,
     COLOR_NUMBER,
     COLOR_TYPE,
+    COLOR_IDENT,
     COLOR_PREPROC,
     COLOR_CONSTANT,
     COLOR_COUNT
@@ -113,6 +114,27 @@ static const char *c_constants[] = {
     "NULL","TRUE","FALSE",
     NULL
 };
+
+static BOOL has_suffix(const char *tok, size_t len, const char *suffix)
+{
+    size_t slen = strlen(suffix);
+    if (len < slen)
+        return FALSE;
+    return (strncmp(tok + (len - slen), suffix, slen) == 0);
+}
+
+static BOOL is_type_like(const char *tok, size_t len)
+{
+    if (len == 0)
+        return FALSE;
+    if (tok[0] < 'A' || tok[0] > 'Z')
+        return FALSE;
+    if (has_suffix(tok, len, "IFace"))
+        return TRUE;
+    if (has_suffix(tok, len, "Base"))
+        return TRUE;
+    return FALSE;
+}
 
 static ULONG rgb_comp(ULONG rgb, int shift)
 {
@@ -203,16 +225,18 @@ static BOOL init_color_map(void)
         return FALSE;
 
     /* Web-hex based palette tuned for higher contrast on dark backgrounds. */
-    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, rgb_r(0xE6E6E6), rgb_g(0xE6E6E6), rgb_b(0xE6E6E6), NULL);
-    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, rgb_r(0x7AA2F7), rgb_g(0x7AA2F7), rgb_b(0x7AA2F7), NULL);
-    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, rgb_r(0x9ECE6A), rgb_g(0x9ECE6A), rgb_b(0x9ECE6A), NULL);
-    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, rgb_r(0x7F8FB2), rgb_g(0x7F8FB2), rgb_b(0x7F8FB2), NULL);
-    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, rgb_r(0xF7768E), rgb_g(0xF7768E), rgb_b(0xF7768E), NULL);
-    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, rgb_r(0x7DCFFF), rgb_g(0x7DCFFF), rgb_b(0x7DCFFF), NULL);
-    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, rgb_r(0xBB9AF7), rgb_g(0xBB9AF7), rgb_b(0xBB9AF7), NULL);
-    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, rgb_r(0xFF9E64), rgb_g(0xFF9E64), rgb_b(0xFF9E64), NULL);
+    color_map[COLOR_NORMAL]  = ObtainBestPenA(colors_cm, rgb_r(0xFFFFFF), rgb_g(0xFFFFFF), rgb_b(0xFFFFFF), NULL);
+    color_map[COLOR_KEYWORD] = ObtainBestPenA(colors_cm, rgb_r(0x9FC5FF), rgb_g(0x9FC5FF), rgb_b(0x9FC5FF), NULL);
+    color_map[COLOR_STRING]  = ObtainBestPenA(colors_cm, rgb_r(0xA8F4A0), rgb_g(0xA8F4A0), rgb_b(0xA8F4A0), NULL);
+    color_map[COLOR_COMMENT] = ObtainBestPenA(colors_cm, rgb_r(0xC6D2D9), rgb_g(0xC6D2D9), rgb_b(0xC6D2D9), NULL);
+    color_map[COLOR_NUMBER]  = ObtainBestPenA(colors_cm, rgb_r(0xFF9FC4), rgb_g(0xFF9FC4), rgb_b(0xFF9FC4), NULL);
+    color_map[COLOR_TYPE]    = ObtainBestPenA(colors_cm, rgb_r(0x9EE8FF), rgb_g(0x9EE8FF), rgb_b(0x9EE8FF), NULL);
+    color_map[COLOR_IDENT]   = ObtainBestPenA(colors_cm, rgb_r(0xBBD9FF), rgb_g(0xBBD9FF), rgb_b(0xBBD9FF), NULL);
+    color_map[COLOR_PREPROC] = ObtainBestPenA(colors_cm, rgb_r(0xD8B7FF), rgb_g(0xD8B7FF), rgb_b(0xD8B7FF), NULL);
+    color_map[COLOR_CONSTANT]= ObtainBestPenA(colors_cm, rgb_r(0xFFD6A6), rgb_g(0xFFD6A6), rgb_b(0xFFD6A6), NULL);
 
     set(editor, MUIA_TextEditor_ColorMap, color_map);
+    set(editor, MUIA_TextEditor_Pen, COLOR_NORMAL);
     colors_ready = TRUE;
     return TRUE;
 }
@@ -363,6 +387,10 @@ static void apply_syntax_colors(void)
                     set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_TYPE);
                 else if (is_keyword(line + start, len, c_constants))
                     set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_CONSTANT);
+                else if (is_type_like(line + start, len))
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_TYPE);
+                else
+                    set_color_block((ULONG)start, y, (ULONG)(x - 1), y, COLOR_IDENT);
                 continue;
             }
 
@@ -542,11 +570,11 @@ int main(void)
                 Child, editor = TextEditorObject,
                     MUIA_TextEditor_FixedFont, TRUE,
                     MUIA_TextEditor_WrapMode,  TRUE,
-                    MUIA_Background, (IPTR)"2:r1e1e1e",
+                    MUIA_Background, (IPTR)"2:r2b3a33",
                 End,
                 Child, status_text = TextObject,
                     MUIA_Text_Contents, (IPTR)"Ready.",
-                    MUIA_Background, (IPTR)"2:r1e1e1e",
+                    MUIA_Background, (IPTR)"2:r2b3a33",
                 End,
             End,
         End,
