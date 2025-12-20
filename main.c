@@ -274,7 +274,7 @@ static void apply_syntax_colors(void)
     }
 
     DoMethod(editor, MUIM_TextEditor_SetBlock,
-        MUIV_TextEditor_SetBlock_Min, MUIV_TextEditor_SetBlock_Min,
+        0, 0,
         MUIV_TextEditor_SetBlock_Max, MUIV_TextEditor_SetBlock_Max,
         MUIF_TextEditor_SetBlock_Color, COLOR_NORMAL);
 
